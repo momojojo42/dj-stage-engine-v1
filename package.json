@@ -1,0 +1,22 @@
+{
+  "name": "randomjo-stage-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "export:blender": "sh -c 'for s in blender/scripts/build_*.py; do [ -f \"$s\" ] && /Applications/Blender.app/Contents/MacOS/Blender --background --python \"$s\" || exit 1; done'",
+    "clean:blender": "rm -f blender/scenes/*.blend1"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

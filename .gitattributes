@@ -1,0 +1,20 @@
+# Normalize text line endings across macOS / Linux / Windows
+* text=auto eol=lf
+
+# Treat media, 3D assets, and renders strictly as binary (no diff/CRLF mangling)
+*.mp4 binary
+*.mp3 binary
+*.wav binary
+*.glb binary
+*.blend binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+
+# Optional: If you install Git LFS later (`brew install git-lfs && git lfs install`),
+# uncomment the lines below to track large media in LFS:
+# *.mp4 filter=lfs diff=lfs merge=lfs -text
+# *.mp3 filter=lfs diff=lfs merge=lfs -text
+# *.glb filter=lfs diff=lfs merge=lfs -text
+# *.blend filter=lfs diff=lfs merge=lfs -text

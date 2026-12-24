@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RANDOM.JO — Live Festival Stage Engine</title>
+  </head>
+  <body>
+    <div id="stage-root"></div>
+    <div id="drop-overlay">Drop MP3 / WAV to Sync Stage</div>
+    <input type="file" id="hud-audio-file" accept="audio/*" hidden />
+
+    <aside id="stage-hud" aria-label="Stage Engine Controls">
+      <!-- Row 1: Brand + Live Audio Meter + Stats -->
+      <div class="hud-header">
+        <div class="hud-brand">
+          <span class="hud-title" id="hud-brand-title">RANDOM.JO // EP.07</span>
+        </div>
+        <div class="hud-meter" title="Live Beat-Sync Bands">
+          <div class="meter-band">
+            <span class="meter-label">KICK</span>
+            <div class="meter-track"><div class="meter-fill" id="meter-kick"></div></div>
+          </div>
+          <div class="meter-band">
+            <span class="meter-label">MID</span>
+            <div class="meter-track"><div class="meter-fill" id="meter-mid"></div></div>
+          </div>
+          <div class="meter-band">
+            <span class="meter-label">HI</span>
+            <div class="meter-track"><div class="meter-fill" id="meter-high"></div></div>
+          </div>
+        </div>
+        <span class="hud-stats" id="hud-stats">-- FPS</span>
+      </div>
+
+      <!-- Row 2: Camera Presets + Orbit -->
+      <div class="hud-buttons" id="hud-camera-buttons">
+        <button class="hud-btn active" data-cam="Hero">Hero</button>
+        <button class="hud-btn" data-cam="Booth Close-Up">Booth Close-Up</button>
+        <button class="hud-btn" data-cam="Left Side">Left Side</button>
+        <button class="hud-btn" data-cam="Right Side">Right Side</button>
+        <button class="hud-btn" data-cam="High Wide">High Wide</button>
+        <button class="hud-btn" data-cam="Rear Booth">Rear Booth</button>
+        <button class="hud-btn" data-cam="Crowd Faces">Crowd Faces</button>
+        <button class="hud-btn" data-cam="Pit POV">Pit POV</button>
+        <button class="hud-btn" id="hud-orbit-toggle" data-orbit="toggle">Orbit: ON</button>
+      </div>
+
+      <!-- Row 3: Episode + Auto-Cam + Acts + Video + Crowd Wave + Audio + Sky + Outfit + Pyro -->
+      <div class="hud-buttons">
+        <button class="hud-btn ep-btn" id="hud-episode-btn">EP.07</button>
+        <button class="hud-btn" id="hud-autocam-btn">Auto-Cam</button>
+        <button class="hud-btn" id="hud-act-btn">Next Act</button>
+        <button class="hud-btn active" id="hud-video-btn">LED: Video</button>
+        <button class="hud-btn wave-btn" id="hud-wave-btn">Wave: Auto</button>
+        <button class="hud-btn" id="hud-play-btn">Play Mix</button>
+        <button class="hud-btn" id="hud-load-btn">Load MP3</button>
+        <button class="hud-btn active sunset-btn" id="hud-sky-btn">Sky: Sunset</button>
+        <button class="hud-btn active" id="hud-outfit-btn">DJ: Frost White</button>
+        <button class="hud-btn pyro-btn" id="hud-fireworks-btn">Fireworks</button>
+        <button class="hud-btn pyro-btn" id="hud-sparks-btn">Sparks</button>
+      </div>
+
+      <div class="hud-hint">
+        E Episode · A Auto-Cam · C Next Act · V LED Mode · W Wave · Space Play · T Sky · O Outfit · F Fireworks · P Sparks · 1-8 Cams · R Reset · H HUD
+      </div>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

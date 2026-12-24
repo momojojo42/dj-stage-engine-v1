@@ -1,0 +1,23 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.local
+
+# Environment & secrets (never commit API keys)
+.env
+.env.*
+!.env.example
+
+# Blender backup & temp renders
+*.blend1
+*.blend2
+blender/previews/tmp_*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+.vscode/*
+!.vscode/extensions.json
+.idea/

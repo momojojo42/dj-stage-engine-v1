@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var s = localStorage.getItem('color-scheme');
+      if (s === 'light' || s === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = s;
+      }
+    } catch (_) {}
+  </script>
+  <title>RANDOM.JO — Stage Engine Editorial Dossier &amp; Roadmap</title>
+  <link rel="stylesheet" href="./dashboard/styles.css">
+  <script defer src="./dashboard/data.js"></script>
+  <script defer src="./dashboard/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview" data-nav-tab="overview">
+        <span class="brand-mark">RANDOM.JO</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sub">Stage Engine Dossier</span>
+      </a>
+
+      <div class="primary-tabs" role="tablist" aria-label="Dashboard Views">
+        <button type="button" role="tab" id="tab-overview" data-tab="overview" aria-selected="true" tabindex="0">
+          <span class="tab-idx">01</span><span>Overview</span>
+        </button>
+        <button type="button" role="tab" id="tab-archive" data-tab="archive" aria-selected="false" tabindex="-1">
+          <span class="tab-idx">02</span><span>Archive</span><span class="tab-count">21</span>
+        </button>
+        <button type="button" role="tab" id="tab-roadmap" data-tab="roadmap" aria-selected="false" tabindex="-1">
+          <span class="tab-idx">03</span><span>Roadmap</span>
+        </button>
+        <button type="button" role="tab" id="tab-specs" data-tab="specs" aria-selected="false" tabindex="-1">
+          <span class="tab-idx">04</span><span>Specs &amp; Budget</span>
+        </button>
+      </div>
+
+      <div class="topbar-meta">
+        <time class="topbar-date" datetime="2026-12-23">23 DEC 2026</time>
+        <button type="button" class="theme-btn" id="themeToggle" aria-label="Toggle color scheme">
+          <span class="theme-swatch" aria-hidden="true"></span>
+          <span class="label-to-dark">Carbon</span>
+          <span class="label-to-light">Paper</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="dossier-main">
+    <!-- ================================================================
+         VIEW 01 · OVERVIEW
+         ================================================================ -->
+    <section role="tabpanel" id="panel-overview" data-panel="overview" aria-labelledby="tab-overview">
+      <div class="panel-inner">
+        <div class="hero-grid">
+          <div class="hero-brief">
+            <span class="hero-kicker">FIELD MANUAL · V2 PRODUCTION ENGINE</span>
+            <h1>RANDOM.JO Live Festival Stage Engine</h1>
+            <p class="hero-lead">
+              Visual development chronicle, verified WebGL2 browser renders, and collaborative engineering roadmap for
+              our reusable 38m curved-LED festival stage engine — built for 10–40 min YouTube Baile Funk / Color Bass
+              story sets and the June 2027 Singapore live debut.
+            </p>
+
+            <dl class="spec-ledger">
+              <div class="spec-row">
+                <dt>Core Stack</dt>
+                <dd>Three.js · Blender 5.3 · Real-Time GLSL · Gemini Omni 1.2 Flash</dd>
+              </div>
+              <div class="spec-row">
+                <dt>DJ Hardware</dt>
+                <dd>Pioneer DDJ-400 + Rekordbox Laptop</dd>
+              </div>
+              <div class="spec-row">
+                <dt>Pilot Worlds</dt>
+                <dd>EP.07 Two-Mecha · EP.08 Cloud Cat Cafe · 3D Ghibli Coaster</dd>
+              </div>
+              <div class="spec-row">
+                <dt>Release State</dt>
+                <dd>AAA 9.55/10 Verified · GitHub Refactor Queued</dd>
+              </div>
+            </dl>
+
+            <div class="hero-actions">
+              <button type="button" class="btn btn-signal" data-jump-tab="archive">Open Visual Archive (21) →</button>
+              <button type="button" class="btn" data-jump-tab="roadmap">Co-Dev Roadmap</button>
+            </div>
+          </div>
+
+          <figure class="hero-plate">
+            <button type="button" class="hero-frame-btn" id="heroLightboxTrigger" aria-label="Inspect full-resolution AAA Stage v2 Left Broadcast View">
+              <img src="./screenshots/08_aaa_stage_left_side.png" alt="AAA Stage v2 Left Broadcast View with animated volumetric floor mist, galvanized trusses, and 38m curved LED wall" width="1280" height="720" decoding="async">
+            </button>
+            <figcaption class="hero-caption">
+              <span class="hero-caption-left">
+                <strong>FIG. 17</strong> · AAA STAGE V2 LEFT BROADCAST · 9.55 / 10 QC · 204 DC · VOLUMETRIC MIST
+              </span>
+              <button type="button" class="hero-caption-action" id="heroInspectLink">Inspect Full Plate ↗</button>
+            </figcaption>
+          </figure>
+        </div>
+
+        <!-- 5-Column Horizontal Hairline Metric Ledger -->
+        <section class="metric-ledger" aria-label="Key Performance Metrics">
+          <div class="metric-cell">
+            <span class="metric-label"><span class="signal-square" aria-hidden="true"></span>01 Peak Visual QC</span>
+            <span class="metric-val">9.55 / 10</span>
+            <span class="metric-sub">AAA Stage &amp; Character PBR · 0 raw surfaces</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">02 Live Performance</span>
+            <span class="metric-val">64–65 FPS</span>
+            <span class="metric-sub">193 DC (7.7× faster) · 1,300k tris · 0 errors</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">03 Festival Cast</span>
+            <span class="metric-val">2,507 Fans</span>
+            <span class="metric-sub">2,500 GPU-wave crowd + 7 Hero Faces + 6 Crew</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">04 Cameras &amp; LED</span>
+            <span class="metric-val">8 Cams · 4 LED</span>
+            <span class="metric-sub">Includes Crowd Faces (7) &amp; Pit POV (8)</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">05 Cloud API Spend</span>
+            <span class="metric-val">$9.80</span>
+            <span class="metric-sub">$14,990.20 / $15,000 remaining (99.93% left)</span>
+          </div>
+        </section>
+
+        <!-- Interactive Before -> After Comparison Slider -->
+        <section class="section-block" aria-labelledby="compare-heading">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">SECTION 01.B · VISUAL PROGRESSION</span>
+              <h2 id="compare-heading">Before → After Optical Comparison</h2>
+              <p class="section-sub">Drag the hairline scrubber or use arrow keys to inspect real-time visual leaps across milestones.</p>
+            </div>
+          </div>
+
+          <div class="compare-presets" id="comparePresets" role="group" aria-label="Comparison Presets"></div>
+
+          <div class="compare-stage" id="compareStage">
+            <img class="compare-img compare-img-after" id="compareAfterImg" src="./screenshots/08_aaa_stage_left_side.png" alt="AAA Stage v2 Left Broadcast" width="1280" height="720" loading="lazy" decoding="async">
+            <img class="compare-img compare-img-before" id="compareBeforeImg" src="./screenshots/04_gate6_video_led_left.png" alt="Gate 6 Left Broadcast" width="1280" height="720" loading="lazy" decoding="async">
+            <span class="compare-stamp compare-stamp-before" id="compareStampBefore" aria-hidden="true">BEFORE · GATE 6</span>
+            <span class="compare-stamp compare-stamp-after" id="compareStampAfter" aria-hidden="true">AFTER · AAA 9.55</span>
+            <div class="compare-divider" aria-hidden="true">
+              <div class="compare-handle">◂ ▸</div>
+            </div>
+            <input type="range" class="compare-range" id="compareRange" min="0" max="100" value="50" aria-label="Before and after comparison split percentage">
+          </div>
+
+          <div class="compare-ledger">
+            <div class="compare-side">
+              <span class="compare-tag">Before</span>
+              <span class="compare-title" id="compareBeforeTitle">Gate 6 Left Broadcast</span>
+              <span class="compare-meta" id="compareBeforeMeta">9.4 / 10 · Camera 3 · VideoTexture LED</span>
+            </div>
+            <div class="compare-pct" id="comparePct">SPLIT 50%</div>
+            <div class="compare-side compare-side-after">
+              <span class="compare-tag">After</span>
+              <span class="compare-title" id="compareAfterTitle">AAA Stage v2 Left Broadcast</span>
+              <span class="compare-meta" id="compareAfterMeta">9.55 / 10 · Camera 3 · 204 DC · Volumetric Mist</span>
+            </div>
+          </div>
+          <p class="compare-note" id="compareNote"></p>
+        </section>
+
+        <!-- Condensed Gate Chronicle -->
+        <section class="section-block" aria-labelledby="gate-table-heading">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">SECTION 01.C · ENGINEERING LEDGER</span>
+              <h2 id="gate-table-heading">Chronological Gate Chronicle</h2>
+              <p class="section-sub">Every engineering gate verified with live headless-browser telemetry and visual QC (&gt;= 9.0/10).</p>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="gate-table-heading" class="table-wrapper">
+            <table class="gate-table">
+              <thead>
+                <tr>
+                  <th scope="col">Phase</th>
+                  <th scope="col">Milestone</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">QC Score</th>
+                  <th scope="col">Live Telemetry</th>
+                  <th scope="col">Key Highlights</th>
+                </tr>
+              </thead>
+              <tbody id="gateTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VIEW 02 · VISUAL ARCHIVE (21 VERIFIED CAPTURES)
+         ================================================================ -->
+    <section role="tabpanel" id="panel-archive" data-panel="archive" aria-labelledby="tab-archive" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">SECTION 02 · VERIFIED CAPTURES</span>
+            <h2>Visual Progress Archive (21 Plates)</h2>
+            <p class="section-sub">Unobstructed 16:9 captures. Select any plate to inspect full resolution in the dark studio lightbox; browse with Left / Right arrow keys.</p>
+          </div>
+        </div>
+
+        <div class="archive-bar">
+          <div class="filter-strip" id="archiveFilters" role="group" aria-label="Filter Visual Archive by Milestone">
+            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All <span class="f-count">21</span></button>
+            <button type="button" class="filter-btn" data-filter="northstar" aria-pressed="false">North-Star <span class="f-count">03</span></button>
+            <button type="button" class="filter-btn" data-filter="gates" aria-pressed="false">Gates 1–6 <span class="f-count">05</span></button>
+            <button type="button" class="filter-btn" data-filter="v2" aria-pressed="false">V2 Refactor <span class="f-count">01</span></button>
+            <button type="button" class="filter-btn" data-filter="coaster" aria-pressed="false">3D Coaster <span class="f-count">05</span></button>
+            <button type="button" class="filter-btn" data-filter="aaa" aria-pressed="false">AAA 9.55 <span class="f-count">05</span></button>
+            <button type="button" class="filter-btn" data-filter="audience" aria-pressed="false">Audience POV <span class="f-count">02</span></button>
+          </div>
+
+          <div class="mode-toggle" role="group" aria-label="Gallery Layout Mode">
+            <button type="button" class="mode-btn" data-mode="editorial" aria-pressed="true">Editorial</button>
+            <button type="button" class="mode-btn" data-mode="contact" aria-pressed="false">Contact Sheet</button>
+          </div>
+        </div>
+
+        <div class="gallery-grid mode-editorial" id="galleryGrid"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VIEW 03 · CO-DEV ROADMAP
+         ================================================================ -->
+    <section role="tabpanel" id="panel-roadmap" data-panel="roadmap" aria-labelledby="tab-roadmap" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">SECTION 03 · COLLABORATIVE BOARD</span>
+            <h2>Co-Development Roadmap</h2>
+            <p class="section-sub">Check off tasks, advance items between lanes, add new ideas, and export Markdown anytime to sync updates back into chat.</p>
+          </div>
+        </div>
+
+        <div class="roadmap-header">
+          <div class="roadmap-progress-wrap">
+            <div class="roadmap-readout">
+              <span id="roadmapReadout">04 / 15 DONE · 27%</span>
+              <span>LOCALSTORAGE SYNC</span>
+            </div>
+            <div class="roadmap-track" aria-hidden="true">
+              <div class="roadmap-fill" id="roadmapFill"></div>
+            </div>
+          </div>
+
+          <div class="roadmap-toolbar">
+            <button type="button" class="btn btn-signal btn-sm" id="copyRoadmapBtn">Copy Markdown</button>
+            <button type="button" class="btn btn-sm" id="exportJsonBtn">Export JSON</button>
+            <button type="button" class="btn btn-sm" id="resetRoadmapBtn">Reset</button>
+          </div>
+        </div>
+
+        <form class="quick-add-form" id="addIdeaForm" aria-label="Add Roadmap Task">
+          <input type="text" class="field-input" id="ideaTitle" placeholder="Task title (e.g. Add lasers on drop)" required>
+          <input type="text" class="field-input" id="ideaNote" placeholder="Short technical note">
+          <select class="field-select" id="ideaLane" aria-label="Target Roadmap Lane">
+            <option value="github">02 · GitHub Refactor</option>
+            <option value="show">03 · Content &amp; Live Show</option>
+            <option value="lab">04 · Creative Lab</option>
+            <option value="done">01 · Completed</option>
+          </select>
+          <input type="text" class="field-input" id="ideaOwner" placeholder="Tag (e.g. RANDOM.JO)" value="RANDOM.JO">
+          <button type="submit" class="btn btn-signal">+ Add Task</button>
+        </form>
+
+        <div class="roadmap-grid" id="roadmapGrid"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VIEW 04 · STAGE SPECS & BUDGET
+         ================================================================ -->
+    <section role="tabpanel" id="panel-specs" data-panel="specs" aria-labelledby="tab-specs" hidden="until-found">
+      <div class="panel-inner">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">SECTION 04.A · TRANSPARENT DUAL-BUCKET LEDGER</span>
+            <h2>Compute &amp; Cloud API Budget</h2>
+            <p class="section-sub">Separating local Antigravity coding compute from the $15,000 Google Cloud API Credits pool.</p>
+          </div>
+        </div>
+
+        <div class="budget-panel">
+          <div class="budget-top">
+            <div class="budget-figure">$9.80 <span>/ $15,000.00 API CREDITS</span></div>
+            <div class="budget-status">0.07% USED · 99.93% REMAINING · EXPIRES 30 APR 2027</div>
+          </div>
+          <div class="budget-bar" role="progressbar" aria-valuenow="0.07" aria-valuemin="0" aria-valuemax="100" aria-label="Google Cloud API Credit utilization">
+            <div class="budget-bar-fill"></div>
+          </div>
+          <div class="bucket-grid" id="budgetGrid"></div>
+        </div>
+
+        <div class="specs-grid">
+          <div class="controls-col">
+            <div class="section-head">
+              <div>
+                <span class="section-kicker">SECTION 04.B · PERFORMANCE MATRIX</span>
+                <h2>Live Keyboard Controls</h2>
+              </div>
+            </div>
+            <div class="endpoint-callout">
+              <span>ENGINE URL: <code>http://127.0.0.1:5188/</code></span>
+              <span>CLEAN REC: <code>?clean=1</code></span>
+            </div>
+            <div class="controls-list" id="controlsList"></div>
+          </div>
+
+          <div class="arch-col">
+            <div class="section-head">
+              <div>
+                <span class="section-kicker">SECTION 04.C · MODULAR REPOSITORY MAP</span>
+                <h2>Production Folder Architecture</h2>
+              </div>
+            </div>
+            <div class="code-plate">
+              <div class="code-plate-head">
+                <span>stage-engine/ · V2 MODULAR LAYOUT</span>
+                <span>THREE.JS + BLENDER 5.3 + DOCS</span>
+              </div>
+              <pre id="architectureTree"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="dossier-footer">
+    <span>RANDOM.JO STAGE ENGINE · STANDALONE ZERO-DEPENDENCY DOSSIER (RELATIVE ./screenshots/ ASSETS)</span>
+    <span>CO-DEVELOPED WITH ANTIGRAVITY · GITHUB-PAGES &amp; FILE:// READY</span>
+  </footer>
+
+  <!-- Permanent Dark Studio Light-Dismiss Cinema Lightbox -->
+  <dialog id="lightbox" closedby="any" aria-labelledby="lbTitle">
+    <div class="lb-bar">
+      <div class="lb-heading">
+        <span class="lb-fig" id="lbFig">FIG. 01 / 21</span>
+        <span class="lb-phase" id="lbPhase"></span>
+        <h3 id="lbTitle">Screenshot Preview</h3>
+      </div>
+      <div class="lb-controls">
+        <button type="button" class="lb-btn" id="lbPrev" aria-label="Previous Screenshot">← Prev</button>
+        <button type="button" class="lb-btn" id="lbNext" aria-label="Next Screenshot">Next →</button>
+        <form method="dialog">
+          <button type="submit" class="lb-btn" aria-label="Close Lightbox">Close [ESC]</button>
+        </form>
+      </div>
+    </div>
+    <div class="lb-stage">
+      <img id="lbImg" src="" alt="">
+    </div>
+    <div class="lb-foot">
+      <span class="lb-desc" id="lbDesc"></span>
+      <div class="lb-meta-group">
+        <span id="lbMeta"></span>
+        <a class="lb-btn" id="lbRawLink" href="#" target="_blank" rel="noopener noreferrer">Raw PNG ↗</a>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

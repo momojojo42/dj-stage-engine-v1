@@ -1,0 +1,106 @@
+{
+  "version": "1.0",
+  "bpm": 130,
+  "episodes": {
+    "ep07": {
+      "label": "EP.07 // BREAK THE CHAINS",
+      "acts": [
+        {
+          "act": "SCENE 1",
+          "title": "DISTANT SIGNALS",
+          "subtitle": "TWO MECHAS AWAKEN // 130 BPM",
+          "startSec": 0,
+          "cameraShot": "Hero Crane Sweep",
+          "firewallIntensity": 0.08,
+          "pyroBurst": false
+        },
+        {
+          "act": "SCENE 2",
+          "title": "BEHIND THE GLASS",
+          "subtitle": "GLASS BARRIER // SIGNAL LOCK",
+          "startSec": 10,
+          "cameraShot": "Booth Close-Up",
+          "firewallIntensity": 0.65,
+          "pyroBurst": false
+        },
+        {
+          "act": "SCENE 3",
+          "title": "TEAMING UP",
+          "subtitle": "CRIMSON FIREWALL // SYNCHRONIZED",
+          "startSec": 20,
+          "cameraShot": "Left Broadcast",
+          "firewallIntensity": 1.0,
+          "pyroBurst": false
+        },
+        {
+          "act": "SCENE 4",
+          "title": "BREAKING FREE",
+          "subtitle": "OVERDRIVE DROP // FULL PYRO RELEASE",
+          "startSec": 30,
+          "cameraShot": "Drop Push-In",
+          "firewallIntensity": 0.95,
+          "pyroBurst": true
+        },
+        {
+          "act": "SCENE 5",
+          "title": "FINGERTIP UNION",
+          "subtitle": "GOLDEN SUNRISE // SKYLINE CLIMAX",
+          "startSec": 40,
+          "cameraShot": "High Aerial Fireworks",
+          "firewallIntensity": 0.3,
+          "pyroBurst": true
+        },
+        {
+          "act": "SCENE 6",
+          "title": "SHARED HORIZON",
+          "subtitle": "TWILIGHT LOOP // RETURN TO SIGNALS",
+          "startSec": 50,
+          "cameraShot": "Right Broadcast",
+          "firewallIntensity": 0.1,
+          "pyroBurst": false
+        }
+      ]
+    },
+    "ep08": {
+      "label": "EP.08 // CLOUD CAT CAFE",
+      "acts": [
+        {
+          "act": "ACT I",
+          "title": "CLOUD BAKERY OPENS",
+          "subtitle": "SUNLIT SKY STAGE // BAILE FUNK 130 BPM",
+          "startSec": 0,
+          "cameraShot": "Hero Crane Sweep",
+          "firewallIntensity": 0.0,
+          "pyroBurst": false
+        },
+        {
+          "act": "ACT II",
+          "title": "STAR-SUGAR SPILL!",
+          "subtitle": "3D PASTRY OVERFLOW // SWEET DROP",
+          "startSec": 22,
+          "cameraShot": "Right Broadcast",
+          "firewallIntensity": 0.0,
+          "pyroBurst": true
+        },
+        {
+          "act": "ACT III",
+          "title": "HOVER-SKATE RAINBOW CHASE",
+          "subtitle": "PASTEL CAT-CHEFS AT FULL SPEED",
+          "startSec": 46,
+          "cameraShot": "Drop Push-In",
+          "firewallIntensity": 0.0,
+          "pyroBurst": true
+        },
+        {
+          "act": "ACT IV",
+          "title": "SUNSET CLOUD PICNIC",
+          "subtitle": "PASTEL SKY FINALE // RANDOM.JO LIVE",
+          "startSec": 72,
+          "cameraShot": "High Aerial Fireworks",
+          "firewallIntensity": 0.0,
+          "pyroBurst": true
+        }
+      ]
+    }
+  }
+}
