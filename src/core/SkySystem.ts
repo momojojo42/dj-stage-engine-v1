@@ -7,6 +7,9 @@ export interface SkySystemController {
   readonly effectiveSunset: number;
   setSkyMode: (mode: SkyMode, instant?: boolean) => SkyMode;
   setEpisode: (episode: EpisodeId, instant?: boolean) => void;
+  setCustomSkybox: (sourceUrl: string, isHdr: boolean, label: string) => Promise<void>;
+  clearCustomSkybox: () => void;
+  getCustomSkyboxLabel: () => string;
   update: (timeSec: number, dtSec: number, audio?: AudioFrameState) => void;
 }
 
@@ -327,6 +330,10 @@ export function createSkySystem(
   const tmpHemiGnd = new THREE.Color();
   const tmpFrontCol = new THREE.Color();
 
+  let customSkyboxTex: THREE.Texture | null = null;
+  let customSkyboxLabel = '';
+  const skyTexLoader = new THREE.TextureLoader();
+
   const applySkyLighting = (s: number, e8: number) => {
     const clampedS = THREE.MathUtils.clamp(s, 0, 1);
     const clampedE8 = THREE.MathUtils.clamp(e8, 0, 1);
@@ -334,7 +341,9 @@ export function createSkySystem(
     skyUniforms.uEp08.value = clampedE8;
 
     tmpBg.copy(nightBgColor).lerp(sunsetBgColor, clampedS).lerp(ep08BgColor, clampedE8);
-    (scene.background as THREE.Color).copy(tmpBg);
+    if (!customSkyboxTex && scene.background instanceof THREE.Color) {
+      scene.background.copy(tmpBg);
+    }
 
     tmpFog.copy(nightFogColor).lerp(sunsetFogColor, clampedS).lerp(ep08FogColor, clampedE8);
     sceneFog.color.copy(tmpFog);
@@ -412,6 +421,57 @@ export function createSkySystem(
     skyUniforms.uKick.value = audio ? audio.kick : 0.25;
   };
 
+  const clearCustomSkybox = () => {
+    if (customSkyboxTex) {
+      customSkyboxTex.dispose();
+      customSkyboxTex = null;
+    }
+    customSkyboxLabel = '';
+    skyDome.visible = true;
+    scene.background = tmpBg.clone();
+    applySkyLighting(currentSunsetMix, currentEp08Mix);
+  };
+
+  const setCustomSkybox = async (sourceUrl: string, isHdr: boolean, label: string): Promise<void> => {
+    let loadedTex: THREE.Texture;
+    if (isHdr) {
+      const { RGBELoader } = await import('three/examples/jsm/loaders/RGBELoader.js');
+      const rgbeLoader = new RGBELoader();
+      loadedTex = await new Promise<THREE.Texture>((resolve, reject) => {
+        rgbeLoader.load(
+          sourceUrl,
+          (tex) => {
+            tex.mapping = THREE.EquirectangularReflectionMapping;
+            resolve(tex);
+          },
+          undefined,
+          () => reject(new Error('Failed to load HDR skybox'))
+        );
+      });
+    } else {
+      loadedTex = await new Promise<THREE.Texture>((resolve, reject) => {
+        skyTexLoader.load(
+          sourceUrl,
+          (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.mapping = THREE.EquirectangularReflectionMapping;
+            resolve(tex);
+          },
+          undefined,
+          () => reject(new Error('Failed to load panoramic skybox image'))
+        );
+      });
+    }
+
+    if (customSkyboxTex) {
+      customSkyboxTex.dispose();
+    }
+    customSkyboxTex = loadedTex;
+    customSkyboxLabel = label;
+    skyDome.visible = false;
+    scene.background = loadedTex;
+  };
+
   return {
     get skyMode() {
       return currentSkyMode;
@@ -424,6 +484,9 @@ export function createSkySystem(
     },
     setSkyMode,
     setEpisode,
+    setCustomSkybox,
+    clearCustomSkybox,
+    getCustomSkyboxLabel: () => customSkyboxLabel,
     update
   };
 }

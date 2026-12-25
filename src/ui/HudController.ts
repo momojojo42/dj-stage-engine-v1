@@ -1,12 +1,17 @@
 import { CAMERA_PRESET_ORDER } from '../config/cameras';
+import { createStageWaveformOverlay } from './StageWaveformOverlay';
 import type {
   AudioFrameState,
   CrowdWaveMode,
   DjOutfit,
   EpisodeId,
   LedVisualMode,
-  SkyMode
+  RecordingAspectId,
+  SkyMode,
+  TrackIdOverlayConfig
 } from '../types/stage';
+
+const STAGE_RECORD_ASPECTS: readonly RecordingAspectId[] = ['16:9', '9:16', '3:4'];
 
 export const LED_MODE_ORDER: readonly LedVisualMode[] = [
   'video',
@@ -25,18 +30,6 @@ export const CROWD_WAVE_ORDER: readonly CrowdWaveMode[] = [
   'drop-mosh'
 ];
 
-const WAVE_LABELS: Record<CrowdWaveMode, string> = {
-  auto: 'Auto',
-  'stadium-wave': 'Stadium',
-  'neon-heart': 'Heart',
-  'radial-ripple': 'Ripple',
-  'star-spiral': 'Spiral',
-  'phone-sway': 'Phones',
-  'drop-mosh': 'Mosh'
-};
-
-const ACT_ROMAN = ['I', 'II', 'III', 'IV'] as const;
-
 export interface HudActions {
   onSelectCamera: (name: string) => void;
   onToggleOrbit: () => void;
@@ -51,11 +44,19 @@ export interface HudActions {
   onToggleOutfit: () => void;
   onTriggerFireworks: () => void;
   onTriggerSparks: () => void;
+  onTriggerMacroIndex?: (index: number) => void;
+  onToggleQuickRecord?: (
+    aspect: RecordingAspectId,
+    onStatus: (isRecording: boolean, elapsedSec: number, formatLabel: string) => void
+  ) => void;
+  onOpenAdmin: () => void;
+  onOpenProgressLog: () => void;
 }
 
 export interface HudController {
   readonly isVisible: boolean;
   toggleVisible: (forceVisible?: boolean) => boolean;
+  syncStageName: (stageName: string, episode: EpisodeId) => void;
   syncCameraButtons: (activeName: string, autoCamOn: boolean) => void;
   syncOrbit: (enabled: boolean) => void;
   syncEpisode: (episode: EpisodeId) => void;
@@ -66,110 +67,96 @@ export interface HudController {
   syncPlay: (isPlaying: boolean) => void;
   syncSky: (mode: SkyMode) => void;
   syncOutfit: (outfit: DjOutfit) => void;
+  syncTrackId?: (track: TrackIdOverlayConfig) => void;
   updateMeters: (audio: AudioFrameState) => void;
   updateStats: (fps: number, drawCalls: number, triangles: number) => void;
 }
 
-export function createHudController(initialVisible: boolean, actions: HudActions): HudController {
-  const hudEl = document.getElementById('stage-hud');
+export function createHudController(
+  initialVisible: boolean,
+  actions: HudActions,
+  isStageViewActive: () => boolean = () => true
+): HudController {
+  const stageTopBarEl = document.getElementById('stage-top-bar');
+  const stageLiveFooterEl = document.getElementById('stage-live-footer');
   const hudBrandTitleEl = document.getElementById('hud-brand-title');
-  const hudStatsEl = document.getElementById('hud-stats');
-  const orbitBtn = document.getElementById('hud-orbit-toggle');
-  const episodeBtn = document.getElementById('hud-episode-btn');
-  const autoCamBtn = document.getElementById('hud-autocam-btn');
-  const actBtn = document.getElementById('hud-act-btn');
-  const videoBtn = document.getElementById('hud-video-btn');
-  const waveBtn = document.getElementById('hud-wave-btn');
+  const hudEpisodeMetaEl = document.getElementById('hud-episode-meta');
+  const topAdminBtn = document.getElementById('stage-top-admin-btn');
+  const topProgressBtn = document.getElementById('stage-top-progress-btn');
+
   const playBtn = document.getElementById('hud-play-btn');
   const loadBtn = document.getElementById('hud-load-btn');
-  const outfitBtn = document.getElementById('hud-outfit-btn');
-  const skyBtn = document.getElementById('hud-sky-btn');
+  const camCycleBtn = document.getElementById('hud-cam-cycle-btn');
+  const autoCamBtn = document.getElementById('hud-autocam-btn');
   const fireworksBtn = document.getElementById('hud-fireworks-btn');
   const sparksBtn = document.getElementById('hud-sparks-btn');
+  const recAspectBtn = document.getElementById('hud-rec-aspect-btn') as HTMLButtonElement | null;
+  const recToggleBtn = document.getElementById('hud-rec-toggle-btn') as HTMLButtonElement | null;
+  const hideBtn = document.getElementById('hud-hide-btn');
+  const restoreBtn = document.getElementById('hud-restore-btn');
+
+  const waveCanvas = document.getElementById('stage-wave-canvas') as HTMLCanvasElement | null;
   const audioFileInput = document.getElementById('hud-audio-file') as HTMLInputElement | null;
   const dropOverlay = document.getElementById('drop-overlay');
-  const meterKickEl = document.getElementById('meter-kick');
-  const meterMidEl = document.getElementById('meter-mid');
-  const meterHighEl = document.getElementById('meter-high');
-  const camButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cam]'));
+  const trackIdEl = document.getElementById('stage-track-id');
+  const trackIdTitleEl = document.getElementById('stage-track-id-title');
+  const trackIdArtistEl = document.getElementById('stage-track-id-artist');
+
+  const waveformOverlay = createStageWaveformOverlay(waveCanvas);
 
   let hudVisible = initialVisible;
+  let hiddenByUser = false;
+  let activeCameraName = 'Hero';
+  let activeRecordAspect: RecordingAspectId = '16:9';
+  let isStageRecording = false;
 
   const applyHudVisibility = () => {
-    hudEl?.classList.toggle('is-hidden', !hudVisible);
+    stageTopBarEl?.classList.toggle('is-hidden', !hudVisible);
+    stageLiveFooterEl?.classList.toggle('is-hidden', !hudVisible);
+    restoreBtn?.classList.toggle('is-hidden', hudVisible || !hiddenByUser);
+    if (!hudVisible) {
+      waveformOverlay.clear();
+    }
   };
   applyHudVisibility();
 
   const toggleVisible = (forceVisible?: boolean): boolean => {
-    hudVisible = typeof forceVisible === 'boolean' ? forceVisible : !hudVisible;
+    const nextVisible = typeof forceVisible === 'boolean' ? forceVisible : !hudVisible;
+    hudVisible = nextVisible;
+    hiddenByUser = !nextVisible && initialVisible;
     applyHudVisibility();
     return hudVisible;
   };
 
-  const syncCameraButtons = (activeName: string, autoCamOn: boolean) => {
-    for (const btn of camButtons) {
-      btn.classList.toggle('active', !autoCamOn && btn.dataset.cam === activeName);
+  const syncStageName = (stageName: string, episode: EpisodeId) => {
+    if (hudBrandTitleEl) {
+      hudBrandTitleEl.textContent = stageName;
+    }
+    if (hudEpisodeMetaEl) {
+      hudEpisodeMetaEl.textContent = episode === 'ep08' ? 'EP.08 Cloud Cat Cafe' : 'EP.07 Heartbeat Protocol';
     }
   };
 
-  const syncOrbit = (enabled: boolean) => {
-    if (!orbitBtn) return;
-    orbitBtn.textContent = enabled ? 'Orbit: ON' : 'Orbit: OFF';
-    orbitBtn.classList.toggle('active', enabled);
+  const syncCameraButtons = (activeName: string, autoCamOn: boolean) => {
+    activeCameraName = activeName;
+    if (camCycleBtn) {
+      camCycleBtn.textContent = `Cam: ${activeName}`;
+      camCycleBtn.classList.toggle('active', !autoCamOn);
+    }
   };
 
   const syncEpisode = (episode: EpisodeId) => {
-    const isEp08 = episode === 'ep08';
-    if (episodeBtn) {
-      episodeBtn.textContent = isEp08 ? 'EP.08 Cafe' : 'EP.07 Mech';
-      episodeBtn.classList.toggle('active', isEp08);
-    }
-    if (hudBrandTitleEl) {
-      hudBrandTitleEl.textContent = isEp08 ? 'RANDOM.JO // EP.08' : 'RANDOM.JO // EP.07';
+    if (hudEpisodeMetaEl) {
+      hudEpisodeMetaEl.textContent = episode === 'ep08' ? 'EP.08 Cloud Cat Cafe' : 'EP.07 Heartbeat Protocol';
     }
   };
 
   const syncAutoCam = (enabled: boolean, activeCamera: string) => {
     if (autoCamBtn) {
-      autoCamBtn.textContent = enabled ? 'Auto-Cam: ON' : 'Auto-Cam';
+      autoCamBtn.textContent = enabled ? 'Auto-Cam On' : 'Auto-Cam';
       autoCamBtn.classList.toggle('active', enabled);
     }
     syncCameraButtons(activeCamera, enabled);
-  };
-
-  const syncAct = (actLabel: string, actIndex: number) => {
-    if (!actBtn) return;
-    const isSceneLabel = actLabel.toUpperCase().startsWith('SCENE');
-    if (isSceneLabel) {
-      actBtn.textContent = `Scene ${actIndex + 1} · Next`;
-    } else {
-      const roman = ACT_ROMAN[actIndex] ?? String(actIndex + 1);
-      actBtn.textContent = `Act ${roman} · Next`;
-    }
-    actBtn.title = actLabel;
-  };
-
-  const syncLedMode = (episode: EpisodeId, mode: LedVisualMode) => {
-    if (!videoBtn) return;
-    const is3DCoaster = mode === 'coaster-3d';
-    const isHybridCoaster = mode === 'coaster-hybrid';
-    const isCoaster = is3DCoaster || isHybridCoaster;
-    const isActiveVideo = episode === 'ep07' && mode === 'video';
-    videoBtn.textContent = is3DCoaster
-      ? 'LED: 3D Coaster'
-      : isHybridCoaster
-        ? 'LED: 2D Hybrid'
-        : isActiveVideo
-          ? 'LED: Video'
-          : 'LED: Plate';
-    videoBtn.classList.toggle('active', isCoaster || isActiveVideo);
-    videoBtn.classList.toggle('coaster-active', isCoaster);
-  };
-
-  const syncWave = (mode: CrowdWaveMode) => {
-    if (!waveBtn) return;
-    waveBtn.textContent = `Wave: ${WAVE_LABELS[mode] ?? mode}`;
-    waveBtn.classList.toggle('active', mode !== 'auto');
   };
 
   const syncPlay = (isPlaying: boolean) => {
@@ -178,44 +165,21 @@ export function createHudController(initialVisible: boolean, actions: HudActions
     playBtn.classList.toggle('active', isPlaying);
   };
 
-  const syncSky = (mode: SkyMode) => {
-    if (!skyBtn) return;
-    skyBtn.textContent = mode === 'sunset' ? 'Sky: Sunset' : 'Sky: Night';
-    skyBtn.classList.toggle('active', mode === 'sunset');
-  };
-
-  const syncOutfit = (outfit: DjOutfit) => {
-    if (!outfitBtn) return;
-    outfitBtn.textContent = outfit === 'frost' ? 'DJ: Frost White' : 'DJ: Obsidian';
-    outfitBtn.classList.toggle('active', outfit === 'frost');
+  const syncTrackId = (track: TrackIdOverlayConfig) => {
+    trackIdEl?.classList.toggle('is-hidden', !track.visible);
+    if (trackIdTitleEl) trackIdTitleEl.textContent = track.title || 'Live Mix Session';
+    if (trackIdArtistEl) trackIdArtistEl.textContent = track.artist || 'DJ';
   };
 
   const updateMeters = (audio: AudioFrameState) => {
-    if (!hudVisible) return;
-    if (meterKickEl) meterKickEl.style.width = `${Math.round(audio.kick * 100)}%`;
-    if (meterMidEl) meterMidEl.style.width = `${Math.round(audio.mid * 100)}%`;
-    if (meterHighEl) meterHighEl.style.width = `${Math.round(audio.high * 100)}%`;
+    if (!hudVisible || !isStageViewActive()) return;
+    waveformOverlay.render(audio);
   };
 
-  const updateStats = (fps: number, drawCalls: number, triangles: number) => {
-    if (!hudStatsEl || !hudVisible) return;
-    hudStatsEl.textContent = `${fps} FPS · ${drawCalls} DC · ${Math.round(triangles / 1000)}k tris`;
-  };
+  // --- Wire Minimal Live Controls (Zero Duplicated Top-Nav Buttons) ---
+  topAdminBtn?.addEventListener('click', () => actions.onOpenAdmin());
+  topProgressBtn?.addEventListener('click', () => actions.onOpenProgressLog());
 
-  // --- Wire HUD Buttons ---
-  for (const btn of camButtons) {
-    btn.addEventListener('click', () => {
-      const targetName = btn.dataset.cam;
-      if (targetName) actions.onSelectCamera(targetName);
-    });
-  }
-
-  orbitBtn?.addEventListener('click', () => actions.onToggleOrbit());
-  episodeBtn?.addEventListener('click', () => actions.onToggleEpisode());
-  autoCamBtn?.addEventListener('click', () => actions.onToggleAutoCam());
-  actBtn?.addEventListener('click', () => actions.onTriggerNextAct());
-  videoBtn?.addEventListener('click', () => actions.onCycleLedMode());
-  waveBtn?.addEventListener('click', () => actions.onCycleCrowdWave());
   playBtn?.addEventListener('click', () => {
     void actions.onTogglePlay();
   });
@@ -231,26 +195,62 @@ export function createHudController(initialVisible: boolean, actions: HudActions
     });
   }
 
-  outfitBtn?.addEventListener('click', () => actions.onToggleOutfit());
-  skyBtn?.addEventListener('click', () => actions.onToggleSky());
+  camCycleBtn?.addEventListener('click', () => {
+    const idx = CAMERA_PRESET_ORDER.indexOf(activeCameraName);
+    const nextPreset = CAMERA_PRESET_ORDER[(idx + 1) % CAMERA_PRESET_ORDER.length];
+    if (nextPreset) actions.onSelectCamera(nextPreset);
+  });
+
+  autoCamBtn?.addEventListener('click', () => actions.onToggleAutoCam());
   fireworksBtn?.addEventListener('click', () => actions.onTriggerFireworks());
   sparksBtn?.addEventListener('click', () => actions.onTriggerSparks());
 
-  // --- Drag-and-Drop MP3/WAV onto Stage ---
+  recAspectBtn?.addEventListener('click', () => {
+    if (isStageRecording) return;
+    const idx = STAGE_RECORD_ASPECTS.indexOf(activeRecordAspect);
+    activeRecordAspect = STAGE_RECORD_ASPECTS[(idx + 1) % STAGE_RECORD_ASPECTS.length];
+    recAspectBtn.textContent = activeRecordAspect;
+  });
+
+  recToggleBtn?.addEventListener('click', () => {
+    actions.onToggleQuickRecord?.(activeRecordAspect, (recording, elapsedSec, formatLabel) => {
+      isStageRecording = recording;
+      if (recAspectBtn) recAspectBtn.disabled = recording;
+      if (recToggleBtn) {
+        recToggleBtn.classList.toggle('recording', recording);
+        if (recording) {
+          const m = Math.floor(elapsedSec / 60);
+          const s = elapsedSec % 60;
+          recToggleBtn.textContent = `Stop ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        } else {
+          recToggleBtn.textContent = `Rec ${formatLabel || 'MP4'}`;
+        }
+      }
+    });
+  });
+
+  hideBtn?.addEventListener('click', () => toggleVisible(false));
+  restoreBtn?.addEventListener('click', () => toggleVisible(true));
+
+  // --- Drag-and-Drop MP3/WAV onto Stage (Stage view only) ---
   let dragDepth = 0;
   window.addEventListener('dragenter', (e) => {
+    if (!isStageViewActive()) return;
     e.preventDefault();
     dragDepth += 1;
     dropOverlay?.classList.add('visible');
   });
   window.addEventListener('dragover', (e) => {
+    if (!isStageViewActive()) return;
     e.preventDefault();
   });
   window.addEventListener('dragleave', () => {
+    if (!isStageViewActive()) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) dropOverlay?.classList.remove('visible');
   });
   window.addEventListener('drop', async (e) => {
+    if (!isStageViewActive()) return;
     e.preventDefault();
     dragDepth = 0;
     dropOverlay?.classList.remove('visible');
@@ -260,11 +260,23 @@ export function createHudController(initialVisible: boolean, actions: HudActions
     }
   });
 
-  // --- Keyboard Shortcuts ---
-  // E Episode, A Auto-Cam, C Next Act, V LED Mode, W Wave, Space Play, T Sky, O Outfit, F Fireworks, P Sparks, 1-8 Cams, R Reset, H HUD
+  // --- Full Keyboard Shortcuts Preserved (Stage view only) ---
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (!isStageViewActive()) return;
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
     const key = e.key.toLowerCase();
+
+    if (e.shiftKey && /^Digit[1-8]$/.test(e.code)) {
+      e.preventDefault();
+      actions.onTriggerMacroIndex?.(Number(e.code.slice(5)) - 1);
+      return;
+    }
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -302,17 +314,19 @@ export function createHudController(initialVisible: boolean, actions: HudActions
       return hudVisible;
     },
     toggleVisible,
+    syncStageName,
     syncCameraButtons,
-    syncOrbit,
+    syncOrbit: () => {},
     syncEpisode,
     syncAutoCam,
-    syncAct,
-    syncLedMode,
-    syncWave,
+    syncAct: () => {},
+    syncLedMode: () => {},
+    syncWave: () => {},
     syncPlay,
-    syncSky,
-    syncOutfit,
+    syncSky: () => {},
+    syncOutfit: () => {},
+    syncTrackId,
     updateMeters,
-    updateStats
+    updateStats: () => {}
   };
 }

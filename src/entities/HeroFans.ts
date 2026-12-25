@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getSharedGltfLoader } from '../utils/gltfLoader';
 import { ASSETS } from '../config/assets';
 import { setReflectorVisibility } from '../core/GeometryOptimizer';
 import type { AudioFrameState } from '../types/stage';
@@ -517,7 +517,7 @@ export function createHeroFans(): HeroFansController {
     disposeArchetypes(archetypes);
   };
 
-  const ready = new GLTFLoader()
+  const ready = getSharedGltfLoader()
     .loadAsync(ASSETS.models.heroFansKit)
     .then((gltf) => {
       const fallback = buildProceduralFallbackArchetypes();

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ASSETS } from '../config/assets';
 import { STAGE_BOUNDS } from '../config/constants';
 import { setReflectorVisibility } from '../core/GeometryOptimizer';
-import type { AudioFrameState, DjOutfit, EpisodeId } from '../types/stage';
+import type { AudioFrameState, AvatarStyleConfig, DjOutfit, EpisodeId } from '../types/stage';
+import { getSharedGltfLoader } from '../utils/gltfLoader';
+import { clampUserModelMaterials, disposeObjectTree } from '../utils/threeDispose';
 import {
   ensureBoxUvs,
   getBrushedHeadphoneMaps,
@@ -20,8 +21,14 @@ export interface HeroDjController {
   getOutfit: () => DjOutfit;
   setOutfit: (outfit: DjOutfit) => DjOutfit;
   toggleOutfit: () => DjOutfit;
+  getAvatarStyle: () => AvatarStyleConfig;
+  setAvatarStyle: (partial: Partial<AvatarStyleConfig>) => AvatarStyleConfig;
+  resetAvatarStyle: () => AvatarStyleConfig;
+  loadCustomAvatar: (sourceUrl: string, label: string) => Promise<void>;
+  clearCustomAvatar: () => void;
+  getCustomAvatarLabel: () => string;
   setEpisode: (episode: EpisodeId) => void;
-  update: (time: number, audio?: AudioFrameState) => void;
+  update: (time: number, dt: number, audio?: AudioFrameState) => void;
 }
 
 interface OutfitMaterialRefs {
@@ -460,8 +467,87 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
     headphoneShellMats: []
   };
 
+  const FROST_STYLE_DEFAULT: AvatarStyleConfig = {
+    hairColor: '#c8d2e0',
+    topColor: '#c4ced9',
+    pantsColor: '#1a202b',
+    accentColor: '#2ef6ff',
+    headphoneColor: '#1b212d',
+    scale: 1.0
+  };
+  const OBSIDIAN_STYLE_DEFAULT: AvatarStyleConfig = {
+    hairColor: '#161d2b',
+    topColor: '#151a24',
+    pantsColor: '#283244',
+    accentColor: '#38f8ff',
+    headphoneColor: '#dce6f4',
+    scale: 1.0
+  };
+
+  let defaultModelRoot: THREE.Object3D | null = null;
+  let customAvatarRoot: THREE.Object3D | null = null;
+  let customAvatarMixer: THREE.AnimationMixer | null = null;
+  let customAvatarLabel = '';
+  let customAvatarBaseY = 0;
+  let customAvatarBaseScale = 1.0;
+
   let currentOutfit: DjOutfit = initialOutfit;
   let currentEpisode: EpisodeId = 'ep07';
+  let currentStyle: AvatarStyleConfig =
+    initialOutfit === 'obsidian' ? { ...OBSIDIAN_STYLE_DEFAULT } : { ...FROST_STYLE_DEFAULT };
+  let hasCustomStyleOverrides = false;
+
+  const clampBloomSafeColor = (hex: string, maxLuminance: number): THREE.Color => {
+    const col = new THREE.Color(hex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    col.getHSL(hsl);
+    if (hsl.l > maxLuminance) {
+      col.setHSL(hsl.h, hsl.s, maxLuminance);
+    }
+    return col;
+  };
+
+  const applyAvatarStyleToMaterials = () => {
+    const hairCol = clampBloomSafeColor(currentStyle.hairColor, 0.8);
+    const topCol = clampBloomSafeColor(currentStyle.topColor, 0.78);
+    const pantsCol = clampBloomSafeColor(currentStyle.pantsColor, 0.72);
+    const pocketCol = pantsCol.clone().multiplyScalar(1.22);
+    const accentCol = new THREE.Color(currentStyle.accentColor);
+    const accentEmissive = accentCol.clone().multiplyScalar(0.45);
+    const headphoneCol = clampBloomSafeColor(currentStyle.headphoneColor, 0.82);
+
+    for (const m of outfitRefs.hairMats) {
+      m.color.copy(hairCol);
+      m.sheenColor.copy(accentCol).lerp(new THREE.Color(0xffffff), 0.5);
+    }
+    for (const m of outfitRefs.topMats) {
+      m.color.copy(topCol);
+    }
+    for (const m of outfitRefs.cargoPantMats) {
+      m.color.copy(pantsCol);
+    }
+    for (const m of outfitRefs.cargoPocketMats) {
+      m.color.copy(pocketCol);
+    }
+    for (const m of outfitRefs.accentCyanMats) {
+      m.color.copy(accentCol);
+      m.emissive.copy(accentEmissive);
+    }
+    for (const m of outfitRefs.sneakerCyanMats) {
+      m.color.copy(accentCol);
+      m.emissive.copy(accentEmissive);
+    }
+    for (const m of outfitRefs.headphoneShellMats) {
+      m.color.copy(headphoneCol);
+    }
+
+    if (defaultModelRoot) {
+      defaultModelRoot.scale.setScalar(currentStyle.scale);
+    }
+    if (customAvatarRoot) {
+      customAvatarRoot.scale.setScalar(customAvatarBaseScale * currentStyle.scale);
+    }
+  };
 
   const applyOutfit = (outfit: DjOutfit): DjOutfit => {
     currentOutfit = outfit;
@@ -556,7 +642,102 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
       m.roughness = 0.26;
     }
 
+    if (!hasCustomStyleOverrides) {
+      currentStyle = {
+        ...(isFrost ? FROST_STYLE_DEFAULT : OBSIDIAN_STYLE_DEFAULT),
+        scale: currentStyle.scale
+      };
+    } else {
+      applyAvatarStyleToMaterials();
+    }
+
     return currentOutfit;
+  };
+
+  const setAvatarStyle = (partial: Partial<AvatarStyleConfig>): AvatarStyleConfig => {
+    hasCustomStyleOverrides = true;
+    currentStyle = {
+      ...currentStyle,
+      ...partial,
+      scale: THREE.MathUtils.clamp(partial.scale ?? currentStyle.scale, 0.85, 1.2)
+    };
+    applyAvatarStyleToMaterials();
+    return { ...currentStyle };
+  };
+
+  const resetAvatarStyle = (): AvatarStyleConfig => {
+    hasCustomStyleOverrides = false;
+    currentStyle =
+      currentOutfit === 'obsidian' ? { ...OBSIDIAN_STYLE_DEFAULT } : { ...FROST_STYLE_DEFAULT };
+    applyOutfit(currentOutfit);
+    if (defaultModelRoot) defaultModelRoot.scale.setScalar(1.0);
+    if (customAvatarRoot) customAvatarRoot.scale.setScalar(customAvatarBaseScale);
+    return { ...currentStyle };
+  };
+
+  const clearCustomAvatar = () => {
+    if (customAvatarMixer) {
+      customAvatarMixer.stopAllAction();
+      customAvatarMixer = null;
+    }
+    if (customAvatarRoot) {
+      group.remove(customAvatarRoot);
+      disposeObjectTree(customAvatarRoot);
+      customAvatarRoot = null;
+    }
+    customAvatarLabel = '';
+    customAvatarBaseScale = 1.0;
+    if (defaultModelRoot) {
+      defaultModelRoot.visible = true;
+    }
+  };
+
+  const loadCustomAvatar = async (sourceUrl: string, label: string): Promise<void> => {
+    const gltf = await new Promise<import('three/examples/jsm/loaders/GLTFLoader.js').GLTF>(
+      (resolve, reject) => {
+        gltfLoader.load(sourceUrl, resolve, undefined, reject);
+      }
+    );
+
+    clearCustomAvatar();
+
+    const model = gltf.scene;
+    model.name = `CustomDjAvatar_${label}`;
+    model.updateMatrixWorld(true);
+
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    bounds.getSize(size);
+    bounds.getCenter(center);
+
+    // Match Hero DJ standing height (~2.72m) so custom avatars frame naturally behind the 1.65m solid booth
+    const rawHeight = Math.max(0.05, size.y);
+    customAvatarBaseScale = 2.72 / rawHeight;
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'CustomDjAvatarWrapper';
+    model.position.set(-center.x, -bounds.min.y, -center.z);
+    wrapper.add(model);
+    wrapper.scale.setScalar(customAvatarBaseScale * currentStyle.scale);
+
+    // Clamp emissives on arbitrary GLBs and skip floor reflection to protect 60 FPS budget
+    clampUserModelMaterials(model, 1.8, 1.25);
+    setReflectorVisibility(wrapper, false);
+
+    customAvatarBaseY = 0;
+    customAvatarRoot = wrapper;
+    customAvatarLabel = label;
+    group.add(wrapper);
+
+    if (defaultModelRoot) {
+      defaultModelRoot.visible = false;
+    }
+
+    if (gltf.animations.length > 0) {
+      customAvatarMixer = new THREE.AnimationMixer(model);
+      customAvatarMixer.clipAction(gltf.animations[0]).play();
+    }
   };
 
   const setEpisode = (episode: EpisodeId) => {
@@ -566,7 +747,7 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
     djGoldRim.color.setHex(isEp08 ? 0xff9ec8 : 0xffcb78);
   };
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = getSharedGltfLoader();
   const ready = new Promise<void>((resolve) => {
     gltfLoader.load(
       ASSETS.models.heroDj,
@@ -574,6 +755,7 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
         const model = gltf.scene;
         model.name = 'RandomJoHeroGLB';
         model.position.set(0, 0, 0);
+        defaultModelRoot = model;
         group.add(model);
 
         // Verify sneaker soles sit strictly flush at y = 0.000 behind the solid opaque booth
@@ -603,6 +785,9 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
 
         upgradeHeroMaterials(model, outfitRefs);
         applyOutfit(currentOutfit);
+        if (customAvatarRoot) {
+          model.visible = false;
+        }
         resolve();
       },
       undefined,
@@ -613,7 +798,7 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
     );
   });
 
-  const update = (time: number, audio?: AudioFrameState) => {
+  const update = (time: number, dt: number, audio?: AudioFrameState) => {
     const kick = audio ? audio.kick : 0.28;
     const mid = audio ? audio.mid : 0.3;
     const kickHit = audio ? audio.kickHit : 0.0;
@@ -628,39 +813,48 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
     const quarterBeat = beatPhase * 0.25;
     const halfBeat = beatPhase * 0.5;
 
-    if (upperBodyPivot) {
-      upperBodyPivot.position.y = upperBodyBaseY + bounce;
-      upperBodyPivot.rotation.x = 0.058 + Math.sin(beatPhase) * 0.022 * nodBoost - dropLiftEnv * 0.025;
-      upperBodyPivot.rotation.y = Math.sin(quarterBeat) * 0.085;
-      upperBodyPivot.rotation.z = Math.sin(quarterBeat + 0.3) * 0.032;
-    }
+    if (customAvatarRoot) {
+      if (customAvatarMixer) {
+        customAvatarMixer.update(Math.min(0.05, Math.max(0.001, dt)));
+      }
+      customAvatarRoot.position.y = customAvatarBaseY + bounce * 0.9;
+      customAvatarRoot.rotation.y = Math.sin(quarterBeat) * 0.09;
+      customAvatarRoot.rotation.x = Math.sin(beatPhase) * 0.02 * nodBoost;
+    } else {
+      if (upperBodyPivot) {
+        upperBodyPivot.position.y = upperBodyBaseY + bounce;
+        upperBodyPivot.rotation.x = 0.058 + Math.sin(beatPhase) * 0.022 * nodBoost - dropLiftEnv * 0.025;
+        upperBodyPivot.rotation.y = Math.sin(quarterBeat) * 0.085;
+        upperBodyPivot.rotation.z = Math.sin(quarterBeat + 0.3) * 0.032;
+      }
 
-    // Grounded knee micro-bounce anchored at y = 0 so shoes remain flush on the deck behind the booth
-    if (lowerBodyNode) {
-      lowerBodyNode.scale.y = 1.0 + bounce * 0.36;
-    }
+      // Grounded knee micro-bounce anchored at y = 0 so shoes remain flush on the deck behind the booth
+      if (lowerBodyNode) {
+        lowerBodyNode.scale.y = 1.0 + bounce * 0.36;
+      }
 
-    if (headPivot) {
-      headPivot.rotation.x = 0.035 + Math.sin(beatPhase) * 0.075 * nodBoost - dropLiftEnv * 0.055;
-      headPivot.rotation.y = Math.sin(quarterBeat) * 0.18 + Math.sin(time * 0.62) * 0.06;
-      headPivot.rotation.z = Math.cos(halfBeat) * 0.055;
-    }
+      if (headPivot) {
+        headPivot.rotation.x = 0.035 + Math.sin(beatPhase) * 0.075 * nodBoost - dropLiftEnv * 0.055;
+        headPivot.rotation.y = Math.sin(quarterBeat) * 0.18 + Math.sin(time * 0.62) * 0.06;
+        headPivot.rotation.z = Math.cos(halfBeat) * 0.055;
+      }
 
-    // Left hand: EQ knob / channel fader micro-tweaks + energetic drop hand-lift toward crowd on kickHit
-    if (armLPivot) {
-      const eqTweak = Math.sin(beatPhase) * (0.032 + mid * 0.028) + Math.sin(time * 5.2) * 0.016;
-      armLPivot.rotation.x = eqTweak - dropLiftEnv * 0.44;
-      armLPivot.rotation.y = Math.sin(halfBeat) * 0.045;
-      armLPivot.rotation.z = Math.sin(quarterBeat) * 0.032 - dropLiftEnv * 0.14;
-    }
+      // Left hand: EQ knob / channel fader micro-tweaks + energetic drop hand-lift toward crowd on kickHit
+      if (armLPivot) {
+        const eqTweak = Math.sin(beatPhase) * (0.032 + mid * 0.028) + Math.sin(time * 5.2) * 0.016;
+        armLPivot.rotation.x = eqTweak - dropLiftEnv * 0.44;
+        armLPivot.rotation.y = Math.sin(halfBeat) * 0.045;
+        armLPivot.rotation.z = Math.sin(quarterBeat) * 0.032 - dropLiftEnv * 0.14;
+      }
 
-    // Right hand: Pioneer DDJ-400 jog-wheel rhythmic scratch / beat cue nudge
-    if (armRPivot) {
-      const jogScratch = Math.cos(halfBeat + 0.4) * (0.052 + kick * 0.052);
-      const jogNudge = Math.sin(beatPhase * 2.0) * (0.022 + mid * 0.038);
-      armRPivot.rotation.x = jogScratch - kickHit * 0.075;
-      armRPivot.rotation.y = -jogNudge;
-      armRPivot.rotation.z = -Math.sin(quarterBeat) * 0.038 + jogNudge * 0.65;
+      // Right hand: Pioneer DDJ-400 jog-wheel rhythmic scratch / beat cue nudge
+      if (armRPivot) {
+        const jogScratch = Math.cos(halfBeat + 0.4) * (0.052 + kick * 0.052);
+        const jogNudge = Math.sin(beatPhase * 2.0) * (0.022 + mid * 0.038);
+        armRPivot.rotation.x = jogScratch - kickHit * 0.075;
+        armRPivot.rotation.y = -jogNudge;
+        armRPivot.rotation.z = -Math.sin(quarterBeat) * 0.038 + jogNudge * 0.65;
+      }
     }
 
     // Subtle music-reactive rim & laptop bounce while keeping face fill steady and bloom-safe
@@ -675,6 +869,12 @@ export function createHeroDj(initialOutfit: DjOutfit = 'frost'): HeroDjControlle
     getOutfit: () => currentOutfit,
     setOutfit: applyOutfit,
     toggleOutfit: () => applyOutfit(currentOutfit === 'frost' ? 'obsidian' : 'frost'),
+    getAvatarStyle: () => ({ ...currentStyle }),
+    setAvatarStyle,
+    resetAvatarStyle,
+    loadCustomAvatar,
+    clearCustomAvatar,
+    getCustomAvatarLabel: () => customAvatarLabel,
     setEpisode,
     update
   };

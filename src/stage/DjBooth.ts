@@ -5,22 +5,31 @@ import {
   mergeStaticMeshGroup,
   setReflectorVisibility
 } from '../core/GeometryOptimizer';
-import type { AudioFrameState, EpisodeId } from '../types/stage';
+import type { AudioFrameState, BoothFinishId, EpisodeId } from '../types/stage';
 import {
   applyWorldScaleBoxUVs,
   createDdjMetalMaps,
   createPowderCoatBoothMaps
 } from './stagePbrTextures';
 import {
+  createBoothLogoTexture,
   createDdj400FrontBrandTexture,
   createDdj400TopTexture,
-  createDjLaptopScreenTexture,
-  createRandomJoLogoTexture
+  createDjLaptopScreenTexture
 } from './textures';
 
 export interface DjBoothController {
   group: THREE.Group;
   setBoothTheme: (episode: EpisodeId) => void;
+  setBoothFinish: (finish: BoothFinishId) => BoothFinishId;
+  getBoothFinish: () => BoothFinishId;
+  setStageName: (stageName: string) => string;
+  getStageName: () => string;
+  setCustomLogoImage: (sourceUrl: string, label: string) => Promise<void>;
+  clearCustomLogoImage: () => void;
+  getCustomLogoLabel: () => string;
+  setSignageColors: (primaryHex: string, secondaryHex: string) => void;
+  setVocalSpotlightEnabled: (enabled: boolean) => void;
   update: (time: number, audio?: AudioFrameState) => void;
 }
 
@@ -394,14 +403,22 @@ export function createDjBooth(): DjBoothController {
     }
   }
 
-  // --- 2. EPISODE-THEMED GLOWING "RANDOM.JO" FRONT SIGNAGE (reflected!) ---
+  // --- 2. EPISODE-THEMED & CUSTOMIZABLE GLOWING FRONT SIGNAGE (reflected!) ---
+  let currentStageName = 'RANDOM.JO';
+  let currentLogoTex = createBoothLogoTexture(currentStageName);
+  let customBoothLogoLabel = '';
+
   const logoMaterial = new THREE.ShaderMaterial({
     uniforms: {
-      uMap: { value: createRandomJoLogoTexture() },
+      uMap: { value: currentLogoTex },
       uIntensity: { value: 1.08 },
       uTime: { value: 0 },
       uKick: { value: 0.25 },
-      uEp08Mix: { value: 0.0 }
+      uEp08Mix: { value: 0.0 },
+      uCustomColorMix: { value: 0.0 },
+      uImageLogoMix: { value: 0.0 },
+      uPrimaryColor: { value: new THREE.Color('#38f8ff') },
+      uSecondaryColor: { value: new THREE.Color('#ff7eb8') }
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -416,6 +433,10 @@ export function createDjBooth(): DjBoothController {
       uniform float uTime;
       uniform float uKick;
       uniform float uEp08Mix;
+      uniform float uCustomColorMix;
+      uniform float uImageLogoMix;
+      uniform vec3 uPrimaryColor;
+      uniform vec3 uSecondaryColor;
       varying vec2 vUv;
 
       void main() {
@@ -424,8 +445,14 @@ export function createDjBooth(): DjBoothController {
 
         float shimmer = 0.985 + 0.015 * sin(uTime * 2.4);
         float kickBoost = 1.0 + uKick * 0.30;
-        float coreMask = smoothstep(0.28, 0.92, tex.r);
 
+        if (uImageLogoMix > 0.5) {
+          vec3 imgCol = tex.rgb * (1.02 + uKick * 0.22) * shimmer;
+          gl_FragColor = vec4(imgCol, tex.a);
+          return;
+        }
+
+        float coreMask = smoothstep(0.28, 0.92, tex.r);
         vec3 ep07Col = mix(vec3(0.22, 0.97, 1.0), vec3(0.62, 0.99, 1.0), coreMask);
 
         float gradT = smoothstep(0.10, 0.90, vUv.x);
@@ -437,7 +464,11 @@ export function createDjBooth(): DjBoothController {
           : mix(pastelMid, strawPink, (gradT - 0.5) * 2.0);
         vec3 ep08Col = mix(ep08Grad, mix(ep08Grad, vec3(1.0, 0.97, 0.99), 0.34), coreMask);
 
-        vec3 col = mix(ep07Col, ep08Col, clamp(uEp08Mix, 0.0, 1.0)) * uIntensity * shimmer * kickBoost;
+        vec3 episodeCol = mix(ep07Col, ep08Col, clamp(uEp08Mix, 0.0, 1.0));
+        vec3 customGrad = mix(uPrimaryColor, uSecondaryColor, gradT);
+        vec3 customCol = mix(customGrad, mix(customGrad, vec3(1.0), 0.32), coreMask);
+
+        vec3 col = mix(episodeCol, customCol, clamp(uCustomColorMix, 0.0, 1.0)) * uIntensity * shimmer * kickBoost;
         gl_FragColor = vec4(col, tex.a);
       }
     `,
@@ -453,6 +484,12 @@ export function createDjBooth(): DjBoothController {
   const lowDeckGlow = new THREE.PointLight(0x38f8ff, 1.6, 5.8, 1.9);
   lowDeckGlow.position.set(0, 0.2, frontZ + 1.35);
   boothRoot.add(lowDeckGlow);
+
+  // Dedicated warm vocal spotlight over the Hero DJ (pulses with 300Hz-3.2kHz vocal prominence)
+  let vocalSpotlightEnabled = true;
+  const vocalSpotlight = new THREE.PointLight(0xffdfb0, 0.35, 6.2, 1.8);
+  vocalSpotlight.position.set(0, deckTopY + 1.85, -0.35);
+  boothRoot.add(vocalSpotlight);
 
   // --- 3. PIONEER DDJ-400 + OPEN 15" REKORDBOX LAPTOP + CORNER WEDGES ---
   const ddjW = 0.94;
@@ -902,14 +939,124 @@ export function createDjBooth(): DjBoothController {
   // Merge all static booth, wedges, laptop & emitter hardware cleanly by material!
   boothRoot.add(mergeStaticMeshGroup(staticRaw));
 
+  let useCustomSignageColors = false;
+  let currentBoothFinish: BoothFinishId = 'touring-carbon';
+
+  const setBoothFinish = (finish: BoothFinishId): BoothFinishId => {
+    currentBoothFinish = finish;
+    if (finish === 'brushed-titanium') {
+      bodyMat.color.setHex(0xc8d2de);
+      bodyMat.metalness = 0.62;
+      bodyMat.roughness = 0.72;
+      trimMat.color.setHex(0x64748b);
+      bevelHighlightMat.color.setHex(0xb8c8dc);
+    } else if (finish === 'obsidian-gold') {
+      bodyMat.color.setHex(0x8a8278);
+      bodyMat.metalness = 0.42;
+      bodyMat.roughness = 0.88;
+      trimMat.color.setHex(0x3a2e1a);
+      bevelHighlightMat.color.setHex(0xd8a84e);
+    } else if (finish === 'studio-slate') {
+      bodyMat.color.setHex(0x9eb0c4);
+      bodyMat.metalness = 0.22;
+      bodyMat.roughness = 0.94;
+      trimMat.color.setHex(0x394658);
+      bevelHighlightMat.color.setHex(0x7dd3fc);
+    } else {
+      // Default CNC powder-coated matte black touring booth
+      bodyMat.color.setHex(0xffffff);
+      bodyMat.metalness = 0.35;
+      bodyMat.roughness = 1.0;
+      trimMat.color.setHex(0x222b3a);
+      bevelHighlightMat.color.setHex(0x6c829e);
+    }
+    return currentBoothFinish;
+  };
+
   const setBoothTheme = (episode: EpisodeId) => {
     const isEp08 = episode === 'ep08';
     logoMaterial.uniforms.uEp08Mix.value = isEp08 ? 1.0 : 0.0;
-    lowDeckGlow.color.setHex(isEp08 ? 0x9ce6ff : 0x38f8ff);
+    if (!useCustomSignageColors) {
+      lowDeckGlow.color.setHex(isEp08 ? 0x9ce6ff : 0x38f8ff);
+    }
 
     emitterLensInst.setColorAt(0, new THREE.Color(isEp08 ? 0x5ce1ff : 0x26f7ff).multiplyScalar(1.65));
     emitterLensInst.setColorAt(1, new THREE.Color(isEp08 ? 0xff7eb8 : 0xff2244).multiplyScalar(1.65));
     if (emitterLensInst.instanceColor) emitterLensInst.instanceColor.needsUpdate = true;
+  };
+
+  const setStageName = (rawName: string): string => {
+    const next = (rawName.trim() || 'RANDOM.JO').slice(0, 32).toUpperCase();
+    if (next === currentStageName && !customBoothLogoLabel) return currentStageName;
+    currentStageName = next;
+    if (!customBoothLogoLabel) {
+      const prevTex = currentLogoTex;
+      currentLogoTex = createBoothLogoTexture(currentStageName);
+      logoMaterial.uniforms.uMap.value = currentLogoTex;
+      logoMaterial.uniforms.uImageLogoMix.value = 0.0;
+      prevTex.dispose();
+    }
+    return currentStageName;
+  };
+
+  const setCustomLogoImage = (sourceUrl: string, label: string): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1024;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d')!;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const padX = 48;
+        const padY = 20;
+        const maxW = canvas.width - padX * 2;
+        const maxH = canvas.height - padY * 2;
+        const ratio = Math.min(maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+        const drawW = img.width * ratio;
+        const drawH = img.height * ratio;
+        const dx = (canvas.width - drawW) * 0.5;
+        const dy = (canvas.height - drawH) * 0.5;
+
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.38)';
+        ctx.shadowBlur = 14;
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+
+        const nextTex = new THREE.CanvasTexture(canvas);
+        nextTex.colorSpace = THREE.SRGBColorSpace;
+        nextTex.anisotropy = 8;
+        nextTex.needsUpdate = true;
+
+        const prevTex = currentLogoTex;
+        currentLogoTex = nextTex;
+        customBoothLogoLabel = label || 'Custom Booth Logo';
+        logoMaterial.uniforms.uMap.value = nextTex;
+        logoMaterial.uniforms.uImageLogoMix.value = 1.0;
+        prevTex.dispose();
+        resolve();
+      };
+      img.onerror = () => reject(new Error('Unable to load booth logo image. Use PNG, SVG, or WebP.'));
+      img.src = sourceUrl;
+    });
+
+  const clearCustomLogoImage = () => {
+    if (!customBoothLogoLabel) return;
+    customBoothLogoLabel = '';
+    const prevTex = currentLogoTex;
+    currentLogoTex = createBoothLogoTexture(currentStageName);
+    logoMaterial.uniforms.uMap.value = currentLogoTex;
+    logoMaterial.uniforms.uImageLogoMix.value = 0.0;
+    prevTex.dispose();
+  };
+
+  const setSignageColors = (primaryHex: string, secondaryHex: string) => {
+    useCustomSignageColors = true;
+    logoMaterial.uniforms.uPrimaryColor.value.set(primaryHex);
+    logoMaterial.uniforms.uSecondaryColor.value.set(secondaryHex);
+    logoMaterial.uniforms.uCustomColorMix.value = 1.0;
+    lowDeckGlow.color.set(primaryHex);
   };
 
   const zeroScale = new THREE.Vector3(0, 0, 0);
@@ -919,11 +1066,13 @@ export function createDjBooth(): DjBoothController {
 
   const update = (time: number, audio?: AudioFrameState) => {
     const kick = audio ? audio.kick : 0.28;
+    const subBass = audio ? audio.subBass : kick;
+    const vocals = audio ? audio.vocals : 0.2;
     const mid = audio ? audio.mid : 0.3;
     const beatPhase = audio ? audio.bpmPhase : time * ((130 / 60) * Math.PI * 2);
 
     logoMaterial.uniforms.uTime.value = time;
-    logoMaterial.uniforms.uKick.value = kick;
+    logoMaterial.uniforms.uKick.value = Math.max(kick, subBass * 0.95);
 
     // Spin Pioneer DDJ-400 jog wheels
     const angle0 = -time * 1.9 + Math.sin(beatPhase * 0.5) * 0.12;
@@ -948,8 +1097,25 @@ export function createDjBooth(): DjBoothController {
       vuInst.instanceMatrix.needsUpdate = true;
     }
 
-    lowDeckGlow.intensity = 1.4 + kick * 1.3;
+    lowDeckGlow.intensity = 1.3 + subBass * 1.65 + kick * 0.4;
+    vocalSpotlight.intensity = vocalSpotlightEnabled ? 0.12 + vocals * 2.45 : 0;
   };
 
-  return { group, setBoothTheme, update };
+  return {
+    group,
+    setBoothTheme,
+    setBoothFinish,
+    getBoothFinish: () => currentBoothFinish,
+    setStageName,
+    getStageName: () => currentStageName,
+    setCustomLogoImage,
+    clearCustomLogoImage,
+    getCustomLogoLabel: () => customBoothLogoLabel,
+    setSignageColors,
+    setVocalSpotlightEnabled: (enabled: boolean) => {
+      vocalSpotlightEnabled = enabled;
+      if (!enabled) vocalSpotlight.intensity = 0;
+    },
+    update
+  };
 }

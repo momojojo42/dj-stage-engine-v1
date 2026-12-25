@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getSharedGltfLoader } from '../../utils/gltfLoader';
 import { ASSETS } from '../../config/assets';
 
 export const CROWD_ARCHETYPE_NAMES = [
@@ -1135,7 +1136,7 @@ async function tryLoadGlb(loader: GLTFLoader, url: string): Promise<THREE.Group 
 export async function loadCrowdHeroArchetypes(
   fallbacks: readonly CrowdArchetypeSpec[]
 ): Promise<CrowdArchetypeSpec[] | null> {
-  const loader = new GLTFLoader();
+  const loader = getSharedGltfLoader();
   const candidateUrls = Array.from(
     new Set([ASSETS.models.crowdHeroKit, './assets/models/crowd_hero_archetypes.glb'])
   );

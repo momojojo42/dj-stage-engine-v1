@@ -20,6 +20,7 @@ export interface CameraRigController {
   isOrbitEnabled: () => boolean;
   getActiveCameraName: () => string;
   getActiveShotName: () => string;
+  setFovMultiplier: (multiplier: number) => void;
   resize: (width: number, height: number) => void;
   update: (timeSec: number, dtSec: number, audio?: AudioFrameState) => void;
 }
@@ -59,6 +60,19 @@ export function createCameraRig(
   const tgtEndPos = new THREE.Vector3();
   let fovStart: number = HERO_CAMERA.fov;
   let fovEnd: number = HERO_CAMERA.fov;
+  let currentBaseFov: number = HERO_CAMERA.fov;
+  let fovMultiplier = 1.0;
+
+  const applyEffectiveFov = (baseFov: number) => {
+    currentBaseFov = baseFov;
+    camera.fov = THREE.MathUtils.clamp(baseFov * fovMultiplier, 24, 82);
+    camera.updateProjectionMatrix();
+  };
+
+  const setFovMultiplier = (multiplier: number) => {
+    fovMultiplier = THREE.MathUtils.clamp(multiplier, 0.85, 1.55);
+    applyEffectiveFov(currentBaseFov);
+  };
 
   // 7-Angle Auto-Cam Rail Director state
   let autoCamEnabled = false;
@@ -94,8 +108,7 @@ export function createCameraRig(
       transitionActive = false;
       camera.position.set(...preset.position);
       controls.target.set(...preset.target);
-      camera.fov = preset.fov;
-      camera.updateProjectionMatrix();
+      applyEffectiveFov(preset.fov);
       camera.lookAt(controls.target);
       controls.update();
     } else {
@@ -103,7 +116,7 @@ export function createCameraRig(
       camEndPos.set(...preset.position);
       tgtStartPos.copy(controls.target);
       tgtEndPos.set(...preset.target);
-      fovStart = camera.fov;
+      fovStart = currentBaseFov;
       fovEnd = preset.fov;
       transitionElapsed = 0;
       transitionActive = true;
@@ -161,8 +174,7 @@ export function createCameraRig(
 
       camera.position.copy(tmpPos);
       controls.target.copy(tmpTarget);
-      camera.fov = THREE.MathUtils.lerp(activeRail.startFov, activeRail.endFov, ease) - kickHit * 0.35;
-      camera.updateProjectionMatrix();
+      applyEffectiveFov(THREE.MathUtils.lerp(activeRail.startFov, activeRail.endFov, ease) - kickHit * 0.35);
       camera.lookAt(controls.target);
       return;
     }
@@ -174,8 +186,7 @@ export function createCameraRig(
 
       camera.position.lerpVectors(camStartPos, camEndPos, ease);
       controls.target.lerpVectors(tgtStartPos, tgtEndPos, ease);
-      camera.fov = THREE.MathUtils.lerp(fovStart, fovEnd, ease);
-      camera.updateProjectionMatrix();
+      applyEffectiveFov(THREE.MathUtils.lerp(fovStart, fovEnd, ease));
       camera.lookAt(controls.target);
 
       if (t >= 1) {
@@ -201,6 +212,7 @@ export function createCameraRig(
     isOrbitEnabled: () => controls.enabled,
     getActiveCameraName: () => (autoCamEnabled ? AUTO_CAM_RAILS[railIndex].name : activePresetName),
     getActiveShotName: () => AUTO_CAM_RAILS[railIndex].name,
+    setFovMultiplier,
     resize,
     update
   };

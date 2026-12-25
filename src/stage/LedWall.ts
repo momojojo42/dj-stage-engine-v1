@@ -3,7 +3,14 @@ import { ASSETS } from '../config/assets';
 import { STAGE_BOUNDS } from '../config/constants';
 import { mergeStaticMeshGroup } from '../core/GeometryOptimizer';
 import type { AudioFrameState, EpisodeId, LedVisualMode } from '../types/stage';
-import { ROLLER_COASTER_GLSL, sampleCoasterPalette } from './shaders/rollerCoasterShader';
+import {
+  buildCurvedArcGeometry,
+  buildCurvedStripCap,
+  createFallbackLedTexture
+} from './led/ledGeometry';
+import { clampActIndex, EP08_PALETTE, getPaletteForAct } from './led/ledPalettes';
+import { createLedScreenMaterial } from './led/ledScreenShader';
+import { sampleCoasterPalette } from './shaders/rollerCoasterShader';
 
 export interface LedWallOptions {
   initialEpisode?: EpisodeId;
@@ -28,16 +35,11 @@ export interface LedWallController {
   setCoaster3DTexture: (texture: THREE.Texture) => void;
   setVideoMode: (enabled: boolean, instant?: boolean) => boolean;
   isVideoMode: () => boolean;
+  setCustomMedia: (sourceUrl: string, kind: 'video' | 'image', label: string) => Promise<void>;
+  clearCustomMedia: () => void;
+  getCustomMediaInfo: () => { label: string; kind: 'none' | 'video' | 'image' };
   seekActiveVideo: (seconds: number) => void;
   update: (time: number, dt: number, audio?: AudioFrameState) => void;
-}
-
-interface ActLightingPalette {
-  center: number;
-  left: number;
-  right: number;
-  tint: number;
-  highlightTrim: number;
 }
 
 interface VideoSlot {
@@ -49,139 +51,8 @@ interface VideoSlot {
 }
 
 const EP07_ACT_VIDEOS: readonly string[] = ASSETS.videos.ep07Acts;
-
-const ACT_BOUNCE_PALETTES: readonly ActLightingPalette[] = [
-  // Scene 1: Distant Signals — Midnight cyan
-  { center: 0x66ebff, left: 0x16d0ff, right: 0x387cff, tint: 0xf4fbff, highlightTrim: 0.0 },
-  // Scene 2: Behind The Glass — Tense cyan-to-crimson glass tension
-  { center: 0xff6680, left: 0x22e4ff, right: 0xff284c, tint: 0xfbf4f8, highlightTrim: 0.0 },
-  // Scene 3: Teaming Up — Intense crimson red-alert firewall
-  { center: 0xff4054, left: 0xff1638, right: 0xff6e38, tint: 0xfff3f5, highlightTrim: 0.0 },
-  // Scene 4: Breaking Free — Explosive turquoise + molten-gold drop
-  { center: 0xfff2c8, left: 0x20f8ff, right: 0xffb438, tint: 0xfffdf6, highlightTrim: 0.0 },
-  // Scene 5: Fingertip Union — Radiant golden sunrise (highlight shoulder trim preserves rich sunrise clouds)
-  { center: 0xffe296, left: 0xffb446, right: 0xffcf6a, tint: 0xfff8ea, highlightTrim: 0.05 },
-  // Scene 6: Shared Horizon — Twilight dusk cooling back into midnight cyan
-  { center: 0x9ad4ff, left: 0x38c2ff, right: 0xd888ff, tint: 0xf5f7ff, highlightTrim: 0.0 }
-];
-
-const EP08_PALETTE: ActLightingPalette = {
-  center: 0xfff0dc,
-  left: 0x5ce1ff,
-  right: 0xff7eb8,
-  tint: 0xffffff,
-  highlightTrim: 0.0
-};
-
 const CROSSFADE_DURATION = 0.95;
 const PREWARM_LEAD_SEC = 1.6;
-
-function getPaletteForAct(actIndex: number): ActLightingPalette {
-  const count = ACT_BOUNCE_PALETTES.length;
-  const safe = ((Math.round(actIndex) % count) + count) % count;
-  return ACT_BOUNCE_PALETTES[safe];
-}
-
-function buildCurvedArcGeometry(
-  radius: number,
-  centerZ: number,
-  halfAngle: number,
-  bottomY: number,
-  topY: number,
-  segX: number,
-  segY: number,
-  invertFacing = false
-): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let iy = 0; iy <= segY; iy++) {
-    const v = iy / segY;
-    const y = bottomY + (topY - bottomY) * v;
-    for (let ix = 0; ix <= segX; ix++) {
-      const u = ix / segX;
-      const theta = -halfAngle + u * (halfAngle * 2);
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      positions.push(radius * sinT, y, centerZ - radius * cosT);
-      normals.push(invertFacing ? sinT : -sinT, 0, invertFacing ? -cosT : cosT);
-      uvs.push(u, v);
-    }
-  }
-
-  const stride = segX + 1;
-  for (let iy = 0; iy < segY; iy++) {
-    for (let ix = 0; ix < segX; ix++) {
-      const a = iy * stride + ix;
-      const b = a + 1;
-      const c = (iy + 1) * stride + ix;
-      const d = c + 1;
-      if (invertFacing) {
-        indices.push(a, d, b, a, c, d);
-      } else {
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  return geo;
-}
-
-function buildCurvedStripCap(
-  innerR: number,
-  outerR: number,
-  centerZ: number,
-  halfAngle: number,
-  y: number,
-  segX: number,
-  faceUp: boolean
-): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const ny = faceUp ? 1 : -1;
-
-  for (let ix = 0; ix <= segX; ix++) {
-    const u = ix / segX;
-    const theta = -halfAngle + u * (halfAngle * 2);
-    const sinT = Math.sin(theta);
-    const cosT = Math.cos(theta);
-    positions.push(innerR * sinT, y, centerZ - innerR * cosT);
-    normals.push(0, ny, 0);
-    positions.push(outerR * sinT, y, centerZ - outerR * cosT);
-    normals.push(0, ny, 0);
-  }
-
-  for (let ix = 0; ix < segX; ix++) {
-    const i0 = ix * 2;
-    const i1 = i0 + 1;
-    const i2 = i0 + 2;
-    const i3 = i0 + 3;
-    if (faceUp) {
-      indices.push(i0, i2, i3, i0, i3, i1);
-    } else {
-      indices.push(i0, i3, i2, i0, i1, i3);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  return geo;
-}
-
-function clampActIndex(actIndex: number): number {
-  if (!Number.isFinite(actIndex)) return 0;
-  return THREE.MathUtils.clamp(Math.round(actIndex), 0, EP07_ACT_VIDEOS.length - 1);
-}
 
 function isCoasterVisualMode(mode: LedVisualMode): boolean {
   return mode === 'coaster-3d' || mode === 'coaster-hybrid';
@@ -195,18 +66,19 @@ export function createLedWall(
   group.name = 'CurvedLedWallGroup';
 
   const { ledRadius, ledCenterZ, ledHalfAngle, ledBottomY, ledTopY } = STAGE_BOUNDS;
-
-  const fallbackTex = new THREE.DataTexture(new Uint8Array([8, 12, 20, 255]), 1, 1, THREE.RGBAFormat);
-  fallbackTex.colorSpace = THREE.SRGBColorSpace;
-  fallbackTex.needsUpdate = true;
+  const fallbackTex = createFallbackLedTexture();
 
   let ep07Tex: THREE.Texture = fallbackTex;
   let ep08Tex: THREE.Texture = fallbackTex;
+  let ep08PlateRequested = false;
+  let coasterBgRequested = false;
+
   let activeEpisode: EpisodeId = options.initialEpisode ?? 'ep07';
-  let activeActIndex = clampActIndex(options.initialAct ?? 0);
+  let activeActIndex = clampActIndex(options.initialAct ?? 0, EP07_ACT_VIDEOS.length);
   let ledMode: LedVisualMode =
     options.initialLedMode ?? (options.videoEnabled === false ? 'plate' : 'video');
   const isVideoActive = (): boolean => ledMode === 'video';
+
   let coasterMix = isCoasterVisualMode(ledMode) ? 1.0 : 0.0;
   let targetCoasterMix = coasterMix;
   let coaster3DMix = ledMode === 'coaster-3d' ? 1.0 : 0.0;
@@ -216,169 +88,14 @@ export function createLedWall(
 
   const initialPalette = activeEpisode === 'ep08' ? EP08_PALETTE : getPaletteForAct(activeActIndex);
 
-  const uniforms = {
-    uMap: { value: fallbackTex as THREE.Texture },
-    uPrevMap: { value: fallbackTex as THREE.Texture },
-    uCrossfade: { value: 1.0 },
-    uIsVideo: { value: 0.0 },
-    uCoasterMix: { value: coasterMix },
-    uCoaster3DMix: { value: coaster3DMix },
-    uCoaster3DMap: { value: (options.coaster3DTexture ?? fallbackTex) as THREE.Texture },
-    uCoasterHybrid: { value: coasterHybridMix },
-    uCoasterBgMap: { value: fallbackTex as THREE.Texture },
-    uCoasterBgLoaded: { value: 0.0 },
-    uActTint: { value: new THREE.Color(initialPalette.tint) },
-    uHighlightTrim: { value: initialPalette.highlightTrim },
-    uTime: { value: 0 },
-    uKick: { value: 0.25 },
-    uKickHit: { value: 0.0 },
-    uMid: { value: 0.3 },
-    uHigh: { value: 0.22 },
-    uPitchHue: { value: 0.52 },
-    uToneEnergy: { value: 0.24 },
-    uEp08Mix: { value: activeEpisode === 'ep08' ? 1.0 : 0.0 }
-  };
-
-  const screenMaterial = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      varying vec3 vNormal;
-
-      void main() {
-        vUv = uv;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldPos = worldPos.xyz;
-        vNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D uMap;
-      uniform sampler2D uPrevMap;
-      uniform float uCrossfade;
-      uniform float uIsVideo;
-      uniform float uCoasterMix;
-      uniform float uCoaster3DMix;
-      uniform sampler2D uCoaster3DMap;
-      uniform float uCoasterHybrid;
-      uniform sampler2D uCoasterBgMap;
-      uniform float uCoasterBgLoaded;
-      uniform vec3 uActTint;
-      uniform float uHighlightTrim;
-      uniform float uTime;
-      uniform float uKick;
-      uniform float uKickHit;
-      uniform float uMid;
-      uniform float uHigh;
-      uniform float uPitchHue;
-      uniform float uToneEnergy;
-      uniform float uEp08Mix;
-
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      varying vec3 vNormal;
-
-      ${ROLLER_COASTER_GLSL}
-
-      void main() {
-        vec3 texLinear = mix(
-          texture2D(uPrevMap, vUv).rgb,
-          texture2D(uMap, vUv).rgb,
-          smoothstep(0.0, 1.0, uCrossfade)
-        );
-        float lum = dot(texLinear, vec3(0.2126, 0.7152, 0.0722));
-        float ep08 = clamp(uEp08Mix, 0.0, 1.0);
-        float videoMix = clamp(uIsVideo, 0.0, 1.0);
-
-        // EP.07 Static Plate
-        vec3 ep07PlateBase = texLinear * (0.87 + uKick * 0.045);
-        float hotMask = smoothstep(0.58, 0.96, lum);
-        vec2 clashDiff = (vUv - vec2(0.50, 0.54)) * vec2(1.45, 1.0);
-        float clashFocus = exp(-dot(clashDiff, clashDiff) * 5.2);
-        float pulse = 1.0 + 0.07 * sin(uTime * 3.1) + uKick * 0.16;
-        vec3 ep07PlateColor = ep07PlateBase + texLinear * (hotMask * 0.50 + clashFocus * hotMask * 0.56 * pulse);
-
-        // EP.07 Live AI Story Video (with Act IV peak highlight shoulder trim for rich sunrise clouds)
-        float trim = clamp(uHighlightTrim, 0.0, 0.15);
-        vec3 ep07VideoBase = texLinear * uActTint * (0.84 - trim + uKick * 0.04);
-        float videoHot = smoothstep(0.66, 0.98, lum) * max(0.0, 0.36 - trim * 1.4);
-        vec3 ep07VideoColor = ep07VideoBase + texLinear * videoHot;
-
-        vec3 ep07Color = mix(ep07PlateColor, ep07VideoColor, videoMix);
-
-        // EP.08 Sunlit Pastel Cloud Cat Cafe
-        vec3 ep08Color = texLinear * (0.76 + uKick * 0.032);
-        float rainbowBand = smoothstep(0.70, 0.98, lum) * 0.08;
-        ep08Color += texLinear * rainbowBand * (0.85 + 0.15 * sin(uTime * 4.2 + vUv.x * 12.0));
-
-        float flicker = 0.988 + 0.012 * sin(uTime * 19.0 + vUv.x * 14.0);
-        vec3 color = mix(ep07Color, ep08Color, ep08) * flicker;
-
-        if (uCoasterMix > 0.002) {
-          float c3d = clamp(uCoaster3DMix, 0.0, 1.0);
-          vec3 coasterColor;
-          if (c3d > 0.998) {
-            vec3 raw3D = texture2D(uCoaster3DMap, vUv).rgb;
-            coasterColor = raw3D * 0.92 / (vec3(1.0) + raw3D * 0.14);
-          } else {
-            vec3 coaster2D = renderRollerCoaster(
-              vUv,
-              uTime,
-              uKick,
-              uKickHit,
-              uMid,
-              uHigh,
-              uPitchHue,
-              uToneEnergy,
-              uCoasterHybrid,
-              uCoasterBgMap,
-              uCoasterBgLoaded
-            );
-            if (c3d > 0.002) {
-              vec3 raw3D = texture2D(uCoaster3DMap, vUv).rgb;
-              vec3 coaster3D = raw3D * 0.92 / (vec3(1.0) + raw3D * 0.14);
-              coasterColor = mix(coaster2D, coaster3D, c3d);
-            } else {
-              coasterColor = coaster2D;
-            }
-          }
-          color = mix(color, coasterColor * flicker, clamp(uCoasterMix, 0.0, 1.0));
-        }
-
-        // Touring LED cabinet seams (24x12) + anti-aliased LED pixel-pitch micro-grid
-        float brightScreenMix = max(ep08, clamp(uCoasterMix, 0.0, 1.0));
-        vec2 cabGrid = fract(vUv * vec2(24.0, 12.0));
-        float seamX = smoothstep(0.0, 0.012, cabGrid.x) * smoothstep(0.0, 0.012, 1.0 - cabGrid.x);
-        float seamY = smoothstep(0.0, 0.016, cabGrid.y) * smoothstep(0.0, 0.016, 1.0 - cabGrid.y);
-        float cabinetSeam = mix(mix(0.91, 0.95, brightScreenMix), 1.0, seamX * seamY);
-
-        vec2 pixelCoord = vUv * vec2(740.0, 370.0);
-        vec2 fw = fwidth(pixelCoord);
-        float gridFade = 1.0 - smoothstep(0.28, 0.85, max(fw.x, fw.y));
-        vec2 cell = fract(pixelCoord);
-        float dotMask = smoothstep(0.05, 0.22, cell.x) * smoothstep(0.05, 0.22, 1.0 - cell.x)
-          * smoothstep(0.06, 0.24, cell.y) * smoothstep(0.06, 0.24, 1.0 - cell.y);
-        float ledPitch = mix(1.0, 0.78 + 0.22 * dotMask, gridFade * 0.50);
-
-        float microSheen = 0.990 + 0.010 * sin(vUv.y * 620.0);
-        float edgeX = smoothstep(0.0, 0.012, vUv.x) * smoothstep(0.0, 0.012, 1.0 - vUv.x);
-        float edgeY = smoothstep(0.0, 0.016, vUv.y) * smoothstep(0.0, 0.016, 1.0 - vUv.y);
-        float bezelMask = mix(0.48, 1.0, edgeX * edgeY);
-
-        color *= cabinetSeam * ledPitch * microSheen * bezelMask;
-
-        float camDist = length(cameraPosition - vWorldPos);
-        float fd = camDist * 0.0036;
-        float fogFactor = 1.0 - exp(-(fd * fd));
-        vec3 fogTint = mix(vec3(0.010, 0.018, 0.034), vec3(0.06, 0.12, 0.24), brightScreenMix);
-        color = mix(color, fogTint, clamp(fogFactor * mix(0.28, 0.14, brightScreenMix), 0.0, 0.28));
-
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-    side: THREE.FrontSide
+  const { material: screenMaterial, uniforms } = createLedScreenMaterial({
+    fallbackTex,
+    coaster3DTexture: options.coaster3DTexture,
+    initialPalette,
+    coasterMix,
+    coaster3DMix,
+    coasterHybridMix,
+    isEp08: activeEpisode === 'ep08'
   });
 
   const screenGeo = buildCurvedArcGeometry(
@@ -395,7 +112,7 @@ export function createLedWall(
   screenMesh.name = 'CurvedLedScreen';
   group.add(screenMesh);
 
-  // Merge ALL static touring cabinet backing, plinth, bezel, cap & side bars into 2 draw calls!
+  // Merge ALL static touring cabinet backing, plinth, bezel, cap & side bars into 2 draw calls
   const staticCabinetRaw = new THREE.Group();
   staticCabinetRaw.name = 'LedCabinetFrame';
 
@@ -474,7 +191,7 @@ export function createLedWall(
   const targetActTint = new THREE.Color(initialPalette.tint);
   let targetHighlightTrim = initialPalette.highlightTrim;
 
-  // --- Dynamic Muted Looping HTML5 Story Video Clips (6x10s = 60s) + Dual-Texture Crossfade ---
+  // --- Lazy-Warmed Looping HTML5 Story Video Clips + Dual-Texture Crossfade ---
   const autoAdvanceEnabled = options.autoAdvance !== false;
   let prewarmedSlotIndex = -1;
 
@@ -483,6 +200,9 @@ export function createLedWall(
 
   const prepareSlotFromStart = (slot: VideoSlot) => {
     if (slot.hasError) return;
+    if (slot.video.preload !== 'auto') {
+      slot.video.preload = 'auto';
+    }
     if (slot.video.readyState === 0) {
       slot.video.load();
       return;
@@ -528,7 +248,8 @@ export function createLedWall(
     video.defaultMuted = true;
     video.loop = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    // Only preload the initially active video slot to eliminate startup bandwidth contention
+    video.preload = idx === activeActIndex && activeEpisode === 'ep07' && isVideoActive() ? 'auto' : 'none';
     video.crossOrigin = 'anonymous';
     video.setAttribute('muted', '');
     video.setAttribute('playsinline', '');
@@ -582,7 +303,6 @@ export function createLedWall(
         if (!slot.video.paused) {
           slot.video.pause();
         }
-        // Pre-park inactive clips at frame 0 so the next scene loop starts cleanly with zero seek stutter
         if (slot.pendingSeekSec === null && !slot.hasError && slot.video.readyState >= 1 && slot.video.currentTime > 0.05) {
           try {
             slot.video.currentTime = 0;
@@ -595,7 +315,15 @@ export function createLedWall(
     prevVideoSlotIndex = -1;
   };
 
+  let customMediaKind: 'none' | 'video' | 'image' = 'none';
+  let customMediaLabel = '';
+  let customMediaTex: THREE.Texture | null = null;
+  let customVideoEl: HTMLVideoElement | null = null;
+
   const resolveCurrentTarget = (): { texture: THREE.Texture; isVideo: boolean } => {
+    if (customMediaTex && customMediaKind !== 'none') {
+      return { texture: customMediaTex, isVideo: customMediaKind === 'video' };
+    }
     if (activeEpisode === 'ep08') {
       return { texture: ep08Tex, isVideo: false };
     }
@@ -674,103 +402,15 @@ export function createLedWall(
   const ensureActiveVideoPlaying = () => {
     if (activeEpisode !== 'ep07' || !isVideoActive()) return;
     const slot = videoSlots[activeActIndex];
-    if (slot && !slot.hasError && slot.video.paused) {
+    if (!slot || slot.hasError) return;
+    if (slot.video.preload !== 'auto') {
+      slot.video.preload = 'auto';
+      if (slot.video.readyState === 0) slot.video.load();
+    }
+    if (slot.video.paused) {
       slot.video.play().catch(() => {});
     }
   };
-
-  const setAct = (actIndex: number, instant = false) => {
-    const nextIdx = clampActIndex(actIndex);
-    const changed = nextIdx !== activeActIndex;
-    activeActIndex = nextIdx;
-    if (changed) {
-      prewarmedSlotIndex = -1;
-    }
-    syncTargetPalette(instant);
-    if (activeEpisode === 'ep07') {
-      if (changed && isVideoActive()) {
-        const nextSlot = videoSlots[activeActIndex];
-        if (nextSlot) {
-          prepareSlotFromStart(nextSlot);
-        }
-      }
-      ensureActiveVideoPlaying();
-      transitionToResolvedTarget(instant);
-    }
-  };
-
-  const setLedMode = (mode: LedVisualMode, instant = false): LedVisualMode => {
-    ledMode = mode;
-    const enteringCoaster = isCoasterVisualMode(mode);
-    targetCoasterMix = enteringCoaster ? 1.0 : 0.0;
-    if (enteringCoaster) {
-      targetCoaster3DMix = mode === 'coaster-3d' ? 1.0 : 0.0;
-      targetCoasterHybridMix = 1.0;
-      // If fading in from non-coaster mode, snap 3D/2D selector immediately to target option
-      if (instant || coasterMix < 0.02) {
-        coaster3DMix = targetCoaster3DMix;
-        uniforms.uCoaster3DMix.value = targetCoaster3DMix;
-        coasterHybridMix = targetCoasterHybridMix;
-        uniforms.uCoasterHybrid.value = targetCoasterHybridMix;
-      }
-    }
-    if (instant) {
-      coasterMix = targetCoasterMix;
-      uniforms.uCoasterMix.value = targetCoasterMix;
-    }
-
-    if (enteringCoaster) {
-      // Pause all EP.07 MP4 videos to save decode budget while coaster world runs
-      pauseInactiveVideos();
-    } else if (activeEpisode === 'ep07') {
-      if (mode === 'video') ensureActiveVideoPlaying();
-      transitionToResolvedTarget(instant);
-    } else {
-      pauseInactiveVideos();
-    }
-    return ledMode;
-  };
-
-  const setCoaster3DTexture = (texture: THREE.Texture) => {
-    uniforms.uCoaster3DMap.value = texture;
-  };
-
-  const isCoaster3DActive = (): boolean =>
-    ledMode === 'coaster-3d' || (coasterMix > 0.002 && coaster3DMix > 0.002);
-
-  const setVideoMode = (enabled: boolean, instant = false): boolean => {
-    setLedMode(enabled ? 'video' : 'plate', instant);
-    return isVideoActive();
-  };
-
-  const seekActiveVideo = (seconds: number) => {
-    if (!Number.isFinite(seconds) || seconds < 0) return;
-    const slot = videoSlots[activeActIndex];
-    slot.pendingSeekSec = seconds;
-    applyPendingSeek(slot);
-  };
-
-  const setEpisode = (episode: EpisodeId) => {
-    activeEpisode = episode;
-    const isEp08 = episode === 'ep08';
-    uniforms.uEp08Mix.value = isEp08 ? 1.0 : 0.0;
-    syncTargetPalette(true);
-    if (isEp08) {
-      transitionToResolvedTarget(true);
-      pauseInactiveVideos();
-    } else {
-      ensureActiveVideoPlaying();
-      transitionToResolvedTarget(true);
-    }
-  };
-
-  const unlockVideoPlayback = () => {
-    ensureActiveVideoPlaying();
-    window.removeEventListener('pointerdown', unlockVideoPlayback);
-    window.removeEventListener('keydown', unlockVideoPlayback);
-  };
-  window.addEventListener('pointerdown', unlockVideoPlayback, { passive: true });
-  window.addEventListener('keydown', unlockVideoPlayback, { passive: true });
 
   const loader = new THREE.TextureLoader();
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -797,11 +437,247 @@ export function createLedWall(
       );
     });
 
+  const ensureEp08PlateLoaded = () => {
+    if (ep08PlateRequested) return;
+    ep08PlateRequested = true;
+    void loadPlate(ASSETS.plates.ep08).then((tex) => {
+      ep08Tex = tex;
+      if (activeEpisode === 'ep08' && customMediaKind === 'none') {
+        transitionToResolvedTarget(uniforms.uMap.value === fallbackTex);
+      }
+    });
+  };
+
+  const ensureCoasterBackdropLoaded = () => {
+    if (coasterBgRequested) return;
+    coasterBgRequested = true;
+    loader.load(
+      ASSETS.plates.coasterBackdrop,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(16, maxAniso);
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        uniforms.uCoasterBgMap.value = tex;
+        uniforms.uCoasterBgLoaded.value = 1.0;
+      },
+      undefined,
+      () => {
+        uniforms.uCoasterBgLoaded.value = 0.0;
+      }
+    );
+  };
+
+  const setAct = (actIndex: number, instant = false) => {
+    const nextIdx = clampActIndex(actIndex, EP07_ACT_VIDEOS.length);
+    const changed = nextIdx !== activeActIndex;
+    activeActIndex = nextIdx;
+    if (changed) {
+      prewarmedSlotIndex = -1;
+    }
+    syncTargetPalette(instant);
+    if (activeEpisode === 'ep07') {
+      if (changed && isVideoActive()) {
+        const nextSlot = videoSlots[activeActIndex];
+        if (nextSlot) {
+          prepareSlotFromStart(nextSlot);
+        }
+      }
+      ensureActiveVideoPlaying();
+      transitionToResolvedTarget(instant);
+    }
+  };
+
+  const setLedMode = (mode: LedVisualMode, instant = false): LedVisualMode => {
+    ledMode = mode;
+    const enteringCoaster = isCoasterVisualMode(mode);
+    targetCoasterMix = enteringCoaster ? 1.0 : 0.0;
+    if (enteringCoaster) {
+      if (mode === 'coaster-hybrid') {
+        ensureCoasterBackdropLoaded();
+      }
+      targetCoaster3DMix = mode === 'coaster-3d' ? 1.0 : 0.0;
+      targetCoasterHybridMix = 1.0;
+      if (instant || coasterMix < 0.02) {
+        coaster3DMix = targetCoaster3DMix;
+        uniforms.uCoaster3DMix.value = targetCoaster3DMix;
+        coasterHybridMix = targetCoasterHybridMix;
+        uniforms.uCoasterHybrid.value = targetCoasterHybridMix;
+      }
+    }
+    if (instant) {
+      coasterMix = targetCoasterMix;
+      uniforms.uCoasterMix.value = targetCoasterMix;
+    }
+
+    if (enteringCoaster) {
+      pauseInactiveVideos();
+    } else if (activeEpisode === 'ep07') {
+      if (mode === 'video') ensureActiveVideoPlaying();
+      transitionToResolvedTarget(instant);
+    } else {
+      pauseInactiveVideos();
+    }
+    return ledMode;
+  };
+
+  const setCoaster3DTexture = (texture: THREE.Texture) => {
+    uniforms.uCoaster3DMap.value = texture;
+  };
+
+  const isCoaster3DActive = (): boolean =>
+    ledMode === 'coaster-3d' || (coasterMix > 0.002 && coaster3DMix > 0.002);
+
+  const setVideoMode = (enabled: boolean, instant = false): boolean => {
+    setLedMode(enabled ? 'video' : 'plate', instant);
+    return isVideoActive();
+  };
+
+  const disposeCustomMedia = () => {
+    if (customVideoEl) {
+      customVideoEl.pause();
+      customVideoEl.removeAttribute('src');
+      customVideoEl.load();
+      customVideoEl = null;
+    }
+    if (customMediaTex) {
+      if (uniforms.uMap.value === customMediaTex) uniforms.uMap.value = fallbackTex;
+      if (uniforms.uPrevMap.value === customMediaTex) uniforms.uPrevMap.value = fallbackTex;
+      customMediaTex.dispose();
+      customMediaTex = null;
+    }
+    customMediaKind = 'none';
+    customMediaLabel = '';
+  };
+
+  const setCustomMedia = async (
+    sourceUrl: string,
+    kind: 'video' | 'image',
+    label: string
+  ): Promise<void> => {
+    if (kind === 'image') {
+      const tex = await new Promise<THREE.Texture>((resolve, reject) => {
+        loader.load(
+          sourceUrl,
+          (loaded) => {
+            loaded.colorSpace = THREE.SRGBColorSpace;
+            loaded.anisotropy = Math.min(16, maxAniso);
+            loaded.minFilter = THREE.LinearMipmapLinearFilter;
+            loaded.magFilter = THREE.LinearFilter;
+            loaded.wrapS = THREE.ClampToEdgeWrapping;
+            loaded.wrapT = THREE.ClampToEdgeWrapping;
+            loaded.needsUpdate = true;
+            resolve(loaded);
+          },
+          undefined,
+          () => reject(new Error('Failed to load custom LED image texture'))
+        );
+      });
+      disposeCustomMedia();
+      customMediaTex = tex;
+      customMediaKind = 'image';
+      customMediaLabel = label;
+      setLedMode('plate', false);
+      transitionToResolvedTarget(false);
+      return;
+    }
+
+    const video = document.createElement('video');
+    video.src = sourceUrl;
+    video.crossOrigin = 'anonymous';
+    video.loop = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        video.removeEventListener('loadeddata', onOk);
+        video.removeEventListener('canplay', onOk);
+        video.removeEventListener('error', onErr);
+      };
+      const onOk = () => {
+        cleanup();
+        resolve();
+      };
+      const onErr = () => {
+        cleanup();
+        reject(new Error('Failed to decode custom LED video'));
+      };
+      video.addEventListener('loadeddata', onOk);
+      video.addEventListener('canplay', onOk);
+      video.addEventListener('error', onErr);
+      video.load();
+    });
+
+    const videoTex = new THREE.VideoTexture(video);
+    videoTex.colorSpace = THREE.SRGBColorSpace;
+    videoTex.minFilter = THREE.LinearFilter;
+    videoTex.magFilter = THREE.LinearFilter;
+    videoTex.generateMipmaps = false;
+
+    disposeCustomMedia();
+    customVideoEl = video;
+    customMediaTex = videoTex;
+    customMediaKind = 'video';
+    customMediaLabel = label;
+
+    pauseInactiveVideos();
+    await video.play().catch(() => {});
+    setLedMode('video', false);
+    transitionToResolvedTarget(false);
+  };
+
+  const clearCustomMedia = () => {
+    disposeCustomMedia();
+    ensureActiveVideoPlaying();
+    transitionToResolvedTarget(false);
+  };
+
+  const seekActiveVideo = (seconds: number) => {
+    if (!Number.isFinite(seconds) || seconds < 0) return;
+    const slot = videoSlots[activeActIndex];
+    slot.pendingSeekSec = seconds;
+    applyPendingSeek(slot);
+  };
+
+  const setEpisode = (episode: EpisodeId) => {
+    activeEpisode = episode;
+    const isEp08 = episode === 'ep08';
+    uniforms.uEp08Mix.value = isEp08 ? 1.0 : 0.0;
+    syncTargetPalette(true);
+    if (isEp08) {
+      ensureEp08PlateLoaded();
+      transitionToResolvedTarget(true);
+      pauseInactiveVideos();
+    } else {
+      ensureActiveVideoPlaying();
+      transitionToResolvedTarget(true);
+    }
+  };
+
+  const unlockVideoPlayback = () => {
+    ensureActiveVideoPlaying();
+    window.removeEventListener('pointerdown', unlockVideoPlayback);
+    window.removeEventListener('keydown', unlockVideoPlayback);
+  };
+  window.addEventListener('pointerdown', unlockVideoPlayback, { passive: true });
+  window.addEventListener('keydown', unlockVideoPlayback, { passive: true });
+
   if (activeEpisode === 'ep07' && isVideoActive()) {
     if (options.initialVideoTime !== undefined && Number.isFinite(options.initialVideoTime)) {
       seekActiveVideo(options.initialVideoTime);
     }
     ensureActiveVideoPlaying();
+  }
+  if (activeEpisode === 'ep08') {
+    ensureEp08PlateLoaded();
+  }
+  if (ledMode === 'coaster-hybrid') {
+    ensureCoasterBackdropLoaded();
   }
 
   const waitForInitialVideo = (): Promise<void> => {
@@ -849,38 +725,8 @@ export function createLedWall(
     });
   };
 
-  const loadOptionalBackdrop = (url: string): Promise<void> =>
-    new Promise((resolve) => {
-      loader.load(
-        url,
-        (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = Math.min(16, maxAniso);
-          tex.minFilter = THREE.LinearMipmapLinearFilter;
-          tex.magFilter = THREE.LinearFilter;
-          tex.wrapS = THREE.RepeatWrapping;
-          tex.wrapT = THREE.ClampToEdgeWrapping;
-          tex.needsUpdate = true;
-          uniforms.uCoasterBgMap.value = tex;
-          uniforms.uCoasterBgLoaded.value = 1.0;
-          resolve();
-        },
-        undefined,
-        () => {
-          // Automatic graceful fallback to Option A pure math when backdrop asset is absent
-          uniforms.uCoasterBgLoaded.value = 0.0;
-          resolve();
-        }
-      );
-    });
-
-  const platesPromise = Promise.all([
-    loadPlate(ASSETS.plates.ep07),
-    loadPlate(ASSETS.plates.ep08),
-    loadOptionalBackdrop(ASSETS.plates.coasterBackdrop)
-  ]).then(([tex07, tex08]) => {
+  const platesPromise = loadPlate(ASSETS.plates.ep07).then((tex07) => {
     ep07Tex = tex07;
-    ep08Tex = tex08;
     if (uniforms.uMap.value === fallbackTex) {
       transitionToResolvedTarget(true);
     }
@@ -909,15 +755,13 @@ export function createLedWall(
     uniforms.uPitchHue.value = pitchHue;
     uniforms.uToneEnergy.value = toneEnergy;
 
-    // Smooth 0.95s coaster crossfade & crisp 0.65s A/B hybrid crossfade
     if (Math.abs(coasterMix - targetCoasterMix) > 0.0005) {
       const step = safeDt / CROSSFADE_DURATION;
       coasterMix =
         coasterMix < targetCoasterMix
           ? Math.min(targetCoasterMix, coasterMix + step)
           : Math.max(targetCoasterMix, coasterMix - step);
-      const smoothCoaster = coasterMix * coasterMix * (3.0 - 2.0 * coasterMix);
-      uniforms.uCoasterMix.value = smoothCoaster;
+      uniforms.uCoasterMix.value = coasterMix * coasterMix * (3.0 - 2.0 * coasterMix);
     } else if (uniforms.uCoasterMix.value !== targetCoasterMix) {
       coasterMix = targetCoasterMix;
       uniforms.uCoasterMix.value = targetCoasterMix;
@@ -929,8 +773,7 @@ export function createLedWall(
         coaster3DMix < targetCoaster3DMix
           ? Math.min(targetCoaster3DMix, coaster3DMix + step3D)
           : Math.max(targetCoaster3DMix, coaster3DMix - step3D);
-      const smooth3D = coaster3DMix * coaster3DMix * (3.0 - 2.0 * coaster3DMix);
-      uniforms.uCoaster3DMix.value = smooth3D;
+      uniforms.uCoaster3DMix.value = coaster3DMix * coaster3DMix * (3.0 - 2.0 * coaster3DMix);
     } else if (uniforms.uCoaster3DMix.value !== targetCoaster3DMix) {
       coaster3DMix = targetCoaster3DMix;
       uniforms.uCoaster3DMix.value = targetCoaster3DMix;
@@ -942,8 +785,8 @@ export function createLedWall(
         coasterHybridMix < targetCoasterHybridMix
           ? Math.min(targetCoasterHybridMix, coasterHybridMix + hybridStep)
           : Math.max(targetCoasterHybridMix, coasterHybridMix - hybridStep);
-      const smoothHybrid = coasterHybridMix * coasterHybridMix * (3.0 - 2.0 * coasterHybridMix);
-      uniforms.uCoasterHybrid.value = smoothHybrid;
+      uniforms.uCoasterHybrid.value =
+        coasterHybridMix * coasterHybridMix * (3.0 - 2.0 * coasterHybridMix);
     } else if (uniforms.uCoasterHybrid.value !== targetCoasterHybridMix) {
       coasterHybridMix = targetCoasterHybridMix;
       uniforms.uCoasterHybrid.value = targetCoasterHybridMix;
@@ -967,12 +810,13 @@ export function createLedWall(
       }
     }
 
-    if (activeEpisode === 'ep07' && isVideoActive()) {
+    if (customMediaKind === 'video' && customVideoEl && customMediaTex && !customVideoEl.paused) {
+      customMediaTex.needsUpdate = true;
+    } else if (activeEpisode === 'ep07' && isVideoActive()) {
       const activeSlot = videoSlots[activeActIndex];
       if (activeSlot && isSlotReady(activeSlot) && !activeSlot.video.paused) {
         activeSlot.texture.needsUpdate = true;
 
-        // Seamless video-end auto-advance across the 6x10s = 60s looping story arc
         if (autoAdvanceEnabled && videoSlots.length > 1 && !activeSlot.video.seeking) {
           const dur = activeSlot.video.duration;
           const cur = activeSlot.video.currentTime;
@@ -1052,6 +896,9 @@ export function createLedWall(
     setCoaster3DTexture,
     setVideoMode,
     isVideoMode: () => isVideoActive(),
+    setCustomMedia,
+    clearCustomMedia,
+    getCustomMediaInfo: () => ({ label: customMediaLabel, kind: customMediaKind }),
     seekActiveVideo,
     update
   };

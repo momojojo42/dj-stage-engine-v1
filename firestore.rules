@@ -1,0 +1,248 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'zhoumi@42race.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && request.auth.uid == ownerUid;
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // --- Entity Validation Blueprints (Anti-Update-Gap) ---
+    function isValidDjProfile(data, pathUid) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'defaultStageName', 'activePresetId', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid', 'displayName', 'defaultStageName', 'activePresetId', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == pathUid &&
+      (data.uid == request.auth.uid || isAdmin()) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      data.defaultStageName is string && data.defaultStageName.size() >= 1 && data.defaultStageName.size() <= 32 &&
+      data.activePresetId is string && data.activePresetId.size() <= 128 &&
+      (data.activePresetId == '' || isValidId(data.activePresetId)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStagePreset(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'stageName', 'episode', 'skyMode', 'ledMode',
+        'djOutfit', 'crowdWave', 'activeCamera', 'autoCam',
+        'signagePrimaryColor', 'signageSecondaryColor', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'name', 'stageName', 'episode', 'skyMode', 'ledMode',
+        'djOutfit', 'crowdWave', 'activeCamera', 'autoCam',
+        'signagePrimaryColor', 'signageSecondaryColor', 'notes', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      (data.ownerId == request.auth.uid || isAdmin()) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 64 &&
+      data.stageName is string && data.stageName.size() >= 1 && data.stageName.size() <= 32 &&
+      data.episode in ['ep07', 'ep08'] &&
+      data.skyMode in ['sunset', 'night'] &&
+      data.ledMode in ['video', 'coaster-3d', 'coaster-hybrid', 'plate'] &&
+      data.djOutfit in ['frost', 'obsidian'] &&
+      data.crowdWave in ['auto', 'stadium-wave', 'neon-heart', 'radial-ripple', 'star-spiral', 'phone-sway', 'drop-mosh'] &&
+      data.activeCamera is string && data.activeCamera.size() >= 1 && data.activeCamera.size() <= 40 &&
+      data.autoCam is bool &&
+      isHexColor(data.signagePrimaryColor) &&
+      isHexColor(data.signageSecondaryColor) &&
+      data.notes is string && data.notes.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAssetManifest(data) {
+      return data.keys().hasAll([
+        'ownerId', 'label', 'kind', 'sourceKind', 'vaultKey', 'externalUrl',
+        'mimeType', 'fileSizeBytes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'label', 'kind', 'sourceKind', 'vaultKey', 'externalUrl',
+        'mimeType', 'fileSizeBytes', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      (data.ownerId == request.auth.uid || isAdmin()) &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+      data.kind in ['avatar-glb', 'stage-glb', 'scene-video', 'scene-image', 'skybox', 'audio-track'] &&
+      data.sourceKind in ['local-vault', 'external-url'] &&
+      data.vaultKey is string && data.vaultKey.size() <= 128 &&
+      (data.vaultKey == '' || isValidId(data.vaultKey)) &&
+      data.externalUrl is string && data.externalUrl.size() <= 500 &&
+      (data.externalUrl == '' || data.externalUrl.matches('^https://.*$')) &&
+      ((data.sourceKind == 'local-vault' && data.vaultKey.size() >= 1) ||
+       (data.sourceKind == 'external-url' && data.externalUrl.size() >= 10)) &&
+      data.mimeType is string && data.mimeType.size() <= 80 &&
+      data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 524288000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidProgressLog(data) {
+      return data.keys().hasAll([
+        'ownerId', 'gateCode', 'title', 'category', 'status', 'metricLabel', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'gateCode', 'title', 'category', 'status', 'metricLabel', 'notes', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      (data.ownerId == request.auth.uid || isAdmin()) &&
+      data.gateCode is string && data.gateCode.size() >= 1 && data.gateCode.size() <= 20 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.category in ['engine', 'stage', 'audio', 'recording', 'mix-practice'] &&
+      data.status in ['planned', 'in-progress', 'completed', 'archived'] &&
+      data.metricLabel is string && data.metricLabel.size() <= 64 &&
+      data.notes is string && data.notes.size() <= 500 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // --- Collection: djProfiles ---
+    match /djProfiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidDjProfile(incoming(), uid) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidDjProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'defaultStageName', 'activePresetId', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // --- Collection: stagePresets ---
+    match /stagePresets/{presetId} {
+      allow get: if isSignedIn() && isValidId(presetId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(presetId) &&
+        isValidStagePreset(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(presetId) &&
+        isValidStagePreset(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'stageName', 'episode', 'skyMode', 'ledMode', 'djOutfit',
+            'crowdWave', 'activeCamera', 'autoCam', 'signagePrimaryColor',
+            'signageSecondaryColor', 'notes', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerified() && isValidId(presetId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // --- Collection: assetCatalog ---
+    match /assetCatalog/{assetId} {
+      allow get: if isSignedIn() && isValidId(assetId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(assetId) &&
+        isValidAssetManifest(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(assetId) &&
+        isValidAssetManifest(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'externalUrl', 'vaultKey', 'fileSizeBytes', 'mimeType', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerified() && isValidId(assetId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // --- Collection: progressLogs ---
+    match /progressLogs/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(entryId) &&
+        isValidProgressLog(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status != 'archived' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(entryId) &&
+        isValidProgressLog(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(existing().ownerId) &&
+            existing().status != 'archived' && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'gateCode', 'title', 'category', 'metricLabel', 'notes', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // --- Collection: admins (read-only lookup for verified admins) ---
+    match /admins/{adminUid} {
+      allow get: if isVerified() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list, write: if false;
+    }
+  }
+}

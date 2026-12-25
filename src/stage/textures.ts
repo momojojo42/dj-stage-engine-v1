@@ -41,9 +41,10 @@ function fbm2d(x: number, y: number, octaves = 4): number {
 }
 
 /**
- * Crisp ultra-sharp geometric sans-serif "RANDOM.JO" front signage texture (2048x512).
+ * Crisp ultra-sharp geometric sans-serif DJ booth front signage texture (2048x512).
+ * Automatically adapts font size and tracking for any custom DJ stage name.
  */
-export function createRandomJoLogoTexture(): THREE.CanvasTexture {
+export function createBoothLogoTexture(rawLabel = 'RANDOM.JO'): THREE.CanvasTexture {
   const width = 2048;
   const height = 512;
   const canvas = document.createElement('canvas');
@@ -53,18 +54,34 @@ export function createRandomJoLogoTexture(): THREE.CanvasTexture {
 
   ctx.clearRect(0, 0, width, height);
 
+  const text = (rawLabel.trim() || 'RANDOM.JO').slice(0, 32).toUpperCase();
+  const maxTextWidth = width - 160;
+
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font =
-    '700 192px "Avenir Next", "Montserrat", "Futura", "Inter", "Helvetica Neue", sans-serif';
 
-  const text = 'RANDOM.JO';
-  const letterSpacing = 26;
+  let fontSize = text.length <= 10 ? 192 : text.length <= 16 ? 152 : 116;
+  let letterSpacing = text.length <= 10 ? 26 : text.length <= 16 ? 16 : 9;
 
-  const glyphs = text.split('');
-  const widths = glyphs.map((ch) => (ch === '.' ? 44 : ctx.measureText(ch).width));
-  const totalWidth = widths.reduce((sum, w) => sum + w, 0) + letterSpacing * (glyphs.length - 1);
+  const measureGlyphs = () => {
+    ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Avenir Next", "Montserrat", "Helvetica Neue", sans-serif`;
+    const glyphs = text.split('');
+    const widths = glyphs.map((ch) => (ch === '.' ? Math.round(fontSize * 0.23) : ctx.measureText(ch).width));
+    const total = widths.reduce((sum, w) => sum + w, 0) + letterSpacing * Math.max(0, glyphs.length - 1);
+    return { glyphs, widths, total };
+  };
+
+  let measured = measureGlyphs();
+  while (measured.total > maxTextWidth && fontSize > 64) {
+    fontSize = Math.max(64, Math.floor(fontSize * 0.9));
+    letterSpacing = Math.max(4, Math.floor(letterSpacing * 0.85));
+    measured = measureGlyphs();
+  }
+
+  const { glyphs, widths, total: totalWidth } = measured;
+  const dotRadius = Math.max(7, Math.round(fontSize * 0.075));
+  const dotYOffset = Math.round(fontSize * 0.2);
 
   const drawLogoPass = (fillStyle: string, shadowColor: string, shadowBlur: number) => {
     ctx.save();
@@ -79,7 +96,7 @@ export function createRandomJoLogoTexture(): THREE.CanvasTexture {
       const w = widths[i];
       if (ch === '.') {
         ctx.beginPath();
-        ctx.arc(cursorX + w * 0.5, centerY + 38, 14.5, 0, Math.PI * 2);
+        ctx.arc(cursorX + w * 0.5, centerY + dotYOffset, dotRadius, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillText(ch, cursorX + w * 0.5, centerY);
@@ -89,7 +106,7 @@ export function createRandomJoLogoTexture(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  // Neutral-white luminance mask so booth shader tints cleanly for EP.07 cyan and EP.08 pastel gradient
+  // Neutral-white luminance mask so booth shader tints cleanly for EP.07, EP.08, or custom DJ signage colors
   drawLogoPass('#B8EFFF', '#7AD8FF', 8);
   drawLogoPass('#E4F8FF', '#B8EFFF', 2);
   drawLogoPass('#FFFFFF', 'transparent', 0);
@@ -101,6 +118,10 @@ export function createRandomJoLogoTexture(): THREE.CanvasTexture {
   texture.anisotropy = 16;
   texture.needsUpdate = true;
   return texture;
+}
+
+export function createRandomJoLogoTexture(): THREE.CanvasTexture {
+  return createBoothLogoTexture('RANDOM.JO');
 }
 
 /**

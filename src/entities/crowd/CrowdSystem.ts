@@ -16,6 +16,7 @@ export interface CrowdController {
   ready?: Promise<void>;
   setWaveMode: (mode: CrowdWaveMode) => CrowdWaveMode;
   getWaveMode: () => CrowdWaveMode;
+  setDensityScale: (scale: number) => number;
   getCrowdCount: () => number;
   update: (time: number, audio?: AudioFrameState, sunset?: number) => void;
 }
@@ -858,9 +859,11 @@ export function createCrowdSystem(): CrowdController {
   }
 
   // LOD1: 4 InstancedMesh draw calls for the 1,800 mid/back amphitheater fans (450 per ~150-162 tri LOD1 silhouette)
+  const lod1Batches: ArchetypeBatch[] = [];
   for (let a = 0; a < CROWD_ARCHETYPE_NAMES.length; a++) {
     const spec = lod1Archetypes[a];
     const batch = buildArchetypeInstancedBatch(`LOD1_${spec.name}`, spec.geometry, crowdMat, lod1Buckets[a]);
+    lod1Batches.push(batch);
     group.add(batch.mesh);
   }
 
@@ -948,19 +951,39 @@ export function createCrowdSystem(): CrowdController {
     return currentWaveMode;
   };
 
+  let activeCrowdCount: number = TOTAL_CROWD_COUNT;
+  const setDensityScale = (rawScale: number): number => {
+    const s = THREE.MathUtils.clamp(rawScale, 0.35, 1.0);
+    let total = 0;
+    for (let a = 0; a < lod0Batches.length; a++) {
+      const nextCount = Math.max(24, Math.round(lod0Buckets[a].length * Math.min(1, s * 1.15)));
+      lod0Batches[a].mesh.count = Math.min(lod0Buckets[a].length, nextCount);
+      total += lod0Batches[a].mesh.count;
+    }
+    for (let a = 0; a < lod1Batches.length; a++) {
+      const nextCount = Math.max(40, Math.round(lod1Buckets[a].length * s));
+      lod1Batches[a].mesh.count = Math.min(lod1Buckets[a].length, nextCount);
+      total += lod1Batches[a].mesh.count;
+    }
+    phoneMesh.count = Math.max(120, Math.round(SMARTPHONE_COUNT * s));
+    activeCrowdCount = total;
+    return activeCrowdCount;
+  };
+
   // Pure O(1) GPU uniform update — ZERO per-frame JS loops over 2,500 instances!
   const update = (time: number, audio?: AudioFrameState, sunset = 0) => {
-    const kick = audio ? audio.kick : 0.28;
+    const kick = audio ? Math.max(audio.kick, audio.drums * 0.95) : 0.28;
     const kickHit = audio ? audio.kickHit : 0.0;
+    const vocals = audio ? audio.vocals : 0.0;
     const s = THREE.MathUtils.clamp(sunset, 0, 1);
 
     crowdMat.uniforms.uTime.value = time;
-    crowdMat.uniforms.uKick.value = kick;
+    crowdMat.uniforms.uKick.value = Math.min(1.0, kick + vocals * 0.14);
     crowdMat.uniforms.uKickHit.value = kickHit;
     crowdMat.uniforms.uSunset.value = s;
 
     phoneMat.uniforms.uTime.value = time;
-    phoneMat.uniforms.uKick.value = kick;
+    phoneMat.uniforms.uKick.value = Math.min(1.0, kick + vocals * 0.28);
     phoneMat.uniforms.uKickHit.value = kickHit;
     phoneMat.uniforms.uSunset.value = s;
   };
@@ -970,7 +993,8 @@ export function createCrowdSystem(): CrowdController {
     ready,
     setWaveMode,
     getWaveMode: () => currentWaveMode,
-    getCrowdCount: () => TOTAL_CROWD_COUNT,
+    setDensityScale,
+    getCrowdCount: () => activeCrowdCount,
     update
   };
 }

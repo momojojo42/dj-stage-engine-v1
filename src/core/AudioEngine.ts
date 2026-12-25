@@ -1,15 +1,49 @@
 import { ASSETS } from '../config/assets';
-import type { AudioFrameState } from '../types/stage';
+import type {
+  AudioFrameState,
+  AudioInputDeviceOption,
+  AudioInputMode,
+  AudioReactivityConfig,
+  LiveInputKind
+} from '../types/stage';
+import { clamp, clamp01, SpectralAnalyzer } from './audio/spectralAnalyzer';
 
 export type { AudioFrameState };
 
+export const DEFAULT_AUDIO_REACTIVITY: AudioReactivityConfig = {
+  subBassGain: 1.0,
+  drumGain: 1.05,
+  vocalGain: 1.05,
+  midGain: 1.0,
+  highGain: 1.0,
+  masterSensitivity: 1.0,
+  vocalSpotlightEnabled: true,
+  autoDropPyro: true
+};
+
 export interface AudioEngineController {
   readonly isPlaying: boolean;
+  readonly mode: AudioInputMode;
+  readonly liveActive: boolean;
   readonly sourceName: string;
+  readonly bpm: number;
+  getReactivityConfig: () => AudioReactivityConfig;
+  setReactivityConfig: (partial: Partial<AudioReactivityConfig>) => AudioReactivityConfig;
+  resetReactivityConfig: () => AudioReactivityConfig;
   togglePlay: () => Promise<boolean>;
   play: () => Promise<boolean>;
   pause: () => void;
   loadFile: (file: File) => Promise<boolean>;
+  loadUrl: (url: string, label: string, autoPlay?: boolean) => Promise<boolean>;
+  switchMode: (mode: AudioInputMode) => Promise<void>;
+  startLiveInput: (kind: LiveInputKind, deviceId?: string) => Promise<boolean>;
+  stopLiveInput: () => void;
+  listInputDevices: () => Promise<AudioInputDeviceOption[]>;
+  seek: (timeSec: number) => void;
+  tapBpm: () => number;
+  setManualBpm: (bpm: number) => number;
+  nudgeBeatPhase: (deltaRad: number) => void;
+  getRecordingAudioStream: () => MediaStream | null;
   update: (timeSec: number, dtSec: number) => AudioFrameState;
   dispose: () => void;
 }
@@ -21,44 +55,29 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
   audioEl.loop = true;
   audioEl.preload = 'metadata';
 
+  const analyzerCore = new SpectralAnalyzer();
+  const waveform = new Float32Array(64);
+  const reactivity: AudioReactivityConfig = { ...DEFAULT_AUDIO_REACTIVITY };
+
   let audioCtx: AudioContext | null = null;
   let analyser: AnalyserNode | null = null;
-  let sourceNode: MediaElementAudioSourceNode | null = null;
+  let elementSourceNode: MediaElementAudioSourceNode | null = null;
+  let liveStream: MediaStream | null = null;
+  let liveSourceNode: MediaStreamAudioSourceNode | null = null;
+  let recDestNode: MediaStreamAudioDestinationNode | null = null;
+
   let freqData: Uint8Array<ArrayBuffer> | null = null;
+  let prevFreqData: Uint8Array<ArrayBuffer> | null = null;
   let timeDomainData: Uint8Array<ArrayBuffer> | null = null;
-  const waveform = new Float32Array(64);
   let activeObjectUrl: string | null = null;
 
   let isPlaying = false;
+  let mode: AudioInputMode = 'demo';
+  let liveActive = false;
   let sourceName = 'demo_mix.mp3';
-
-  // Smoothed band envelopes
-  let smoothKick = 0.25;
-  let smoothMid = 0.3;
-  let smoothHigh = 0.22;
-  let smoothEnergy = 0.26;
-  let kickHitEnv = 0;
-
-  // Pitch/chroma & melodic tone reactivity
-  let smoothPitchHue = 0.52;
-  let smoothToneEnergy = 0.24;
-  let prevMelodicPeak = 0;
-  let prevPeakBin = -1;
-
-  // Uplifting 4-chord festival progression (electric cyan -> neon violet -> hot magenta -> solar gold)
-  const SYNTH_CHORD_HUES = [0.52, 0.78, 0.9, 0.11] as const;
-
-  const lerpHue = (current: number, target: number, alpha: number): number => {
-    const diff = (((target - current + 0.5) % 1) + 1) % 1 - 0.5;
-    return (((current + diff * alpha) % 1) + 1) % 1;
-  };
-
-  // Rolling baseline for real-time transient & drop detection
-  let avgKick = 0.28;
-  let avgEnergy = 0.28;
-  let lastDropTime = -10;
-  let lastSynthDropBar = -1;
-  let bpmPhase = 0;
+  let activeBpm = 130;
+  let phaseOffsetRad = 0;
+  const tapTimestamps: number[] = [];
 
   const ensureAudioGraph = () => {
     if (audioCtx) return;
@@ -67,15 +86,27 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     audioCtx = new AudioCtxCtor();
     analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.76;
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.74;
 
-    sourceNode = audioCtx.createMediaElementSource(audioEl);
-    sourceNode.connect(analyser);
-    analyser.connect(audioCtx.destination);
+    elementSourceNode = audioCtx.createMediaElementSource(audioEl);
+    elementSourceNode.connect(analyser);
+    elementSourceNode.connect(audioCtx.destination);
 
     freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    prevFreqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     timeDomainData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+  };
+
+  const ensureRecordingDestination = (): MediaStreamAudioDestinationNode | null => {
+    ensureAudioGraph();
+    if (!audioCtx) return null;
+    if (!recDestNode) {
+      recDestNode = audioCtx.createMediaStreamDestination();
+      elementSourceNode?.connect(recDestNode);
+      liveSourceNode?.connect(recDestNode);
+    }
+    return recDestNode;
   };
 
   audioEl.addEventListener('play', () => {
@@ -88,8 +119,38 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
     isPlaying = false;
   });
 
+  const revokeActiveBlob = () => {
+    if (activeObjectUrl) {
+      URL.revokeObjectURL(activeObjectUrl);
+      activeObjectUrl = null;
+    }
+  };
+
+  const stopLiveInput = (): void => {
+    if (liveSourceNode) {
+      try {
+        liveSourceNode.disconnect();
+      } catch {
+        // Already disconnected
+      }
+      liveSourceNode = null;
+    }
+    if (liveStream) {
+      for (const track of liveStream.getTracks()) track.stop();
+      liveStream = null;
+    }
+    liveActive = false;
+    if (mode === 'live') sourceName = 'Live Input (Idle)';
+  };
+
   const play = async (): Promise<boolean> => {
     try {
+      if (mode === 'live') {
+        stopLiveInput();
+        mode = 'demo';
+        sourceName = 'demo_mix.mp3';
+        if (!audioEl.src) audioEl.src = defaultUrl;
+      }
       ensureAudioGraph();
       if (audioCtx && audioCtx.state === 'suspended') {
         await audioCtx.resume();
@@ -110,6 +171,10 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
   };
 
   const togglePlay = async (): Promise<boolean> => {
+    if (liveActive) {
+      stopLiveInput();
+      return false;
+    }
     if (isPlaying) {
       pause();
       return false;
@@ -118,29 +183,189 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
   };
 
   const loadFile = async (file: File): Promise<boolean> => {
-    if (activeObjectUrl) {
-      URL.revokeObjectURL(activeObjectUrl);
-      activeObjectUrl = null;
-    }
+    stopLiveInput();
+    revokeActiveBlob();
     activeObjectUrl = URL.createObjectURL(file);
+    mode = 'preload';
     sourceName = file.name;
     audioEl.src = activeObjectUrl;
     audioEl.currentTime = 0;
     return play();
   };
 
-  const averageBins = (data: Uint8Array, startBin: number, endBin: number): number => {
-    const lo = Math.max(0, Math.min(data.length - 1, startBin));
-    const hi = Math.max(lo, Math.min(data.length - 1, endBin));
-    let sum = 0;
-    for (let i = lo; i <= hi; i++) {
-      sum += data[i];
+  const loadUrl = async (url: string, label: string, autoPlay = true): Promise<boolean> => {
+    stopLiveInput();
+    revokeActiveBlob();
+    mode = url === defaultUrl ? 'demo' : 'preload';
+    sourceName = label;
+    audioEl.src = url;
+    audioEl.currentTime = 0;
+    if (!autoPlay) {
+      pause();
+      return false;
     }
-    return sum / ((hi - lo + 1) * 255);
+    return play();
+  };
+
+  const switchMode = async (nextMode: AudioInputMode): Promise<void> => {
+    if (nextMode === 'demo') {
+      stopLiveInput();
+      revokeActiveBlob();
+      mode = 'demo';
+      sourceName = 'demo_mix.mp3';
+      audioEl.src = defaultUrl;
+      audioEl.currentTime = 0;
+      return;
+    }
+    if (nextMode === 'preload') {
+      stopLiveInput();
+      mode = 'preload';
+      return;
+    }
+    pause();
+    mode = 'live';
+    if (!liveActive) sourceName = 'Live Input (Select Source)';
+  };
+
+  const listInputDevices = async (): Promise<AudioInputDeviceOption[]> => {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audioinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Audio Input ${idx + 1}`
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const startLiveInput = async (kind: LiveInputKind, deviceId?: string): Promise<boolean> => {
+    if (!navigator.mediaDevices) {
+      throw new Error('Browser media capture API is unavailable in this context.');
+    }
+    pause();
+    stopLiveInput();
+    ensureAudioGraph();
+    if (!audioCtx || !analyser) return false;
+    if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+    let stream: MediaStream;
+    if (kind === 'system') {
+      if (!navigator.mediaDevices.getDisplayMedia) {
+        throw new Error('System / Tab audio capture is not supported in this browser.');
+      }
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        } as MediaTrackConstraints
+      });
+      for (const videoTrack of stream.getVideoTracks()) {
+        videoTrack.stop();
+        stream.removeTrack(videoTrack);
+      }
+      if (stream.getAudioTracks().length === 0) {
+        for (const t of stream.getTracks()) t.stop();
+        throw new Error('No audio track was shared. Enable "Share audio" in the capture dialog.');
+      }
+      sourceName = 'Live: System / Tab Audio';
+    } else {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+      sourceName = `Live: ${stream.getAudioTracks()[0]?.label || 'USB / Line-In / Mic'}`;
+    }
+
+    liveStream = stream;
+    liveSourceNode = audioCtx.createMediaStreamSource(stream);
+    liveSourceNode.connect(analyser);
+    if (recDestNode) liveSourceNode.connect(recDestNode);
+
+    stream.getAudioTracks()[0]?.addEventListener('ended', stopLiveInput);
+    mode = 'live';
+    liveActive = true;
+    return true;
+  };
+
+  const seek = (timeSec: number): void => {
+    if (!Number.isFinite(audioEl.duration) || audioEl.duration <= 0) return;
+    audioEl.currentTime = clamp(timeSec, 0, audioEl.duration);
+  };
+
+  const tapBpm = (): number => {
+    const now = performance.now();
+    if (tapTimestamps.length > 0 && now - tapTimestamps[tapTimestamps.length - 1] > 2200) {
+      tapTimestamps.length = 0;
+    }
+    tapTimestamps.push(now);
+    if (tapTimestamps.length > 6) tapTimestamps.shift();
+    if (tapTimestamps.length >= 2) {
+      let intervalSum = 0;
+      for (let i = 1; i < tapTimestamps.length; i++) {
+        intervalSum += tapTimestamps[i] - tapTimestamps[i - 1];
+      }
+      const avgMs = intervalSum / (tapTimestamps.length - 1);
+      if (avgMs > 250 && avgMs < 1200) {
+        activeBpm = Math.round(clamp(60000 / avgMs, 70, 190) * 10) / 10;
+      }
+    }
+    phaseOffsetRad = -analyzerCore.getPhase() % (Math.PI * 2);
+    return activeBpm;
+  };
+
+  const setManualBpm = (bpm: number): number => {
+    if (!Number.isFinite(bpm)) return activeBpm;
+    activeBpm = Math.round(clamp(bpm, 70, 190) * 10) / 10;
+    return activeBpm;
+  };
+
+  const nudgeBeatPhase = (deltaRad: number): void => {
+    phaseOffsetRad += deltaRad;
+  };
+
+  const setReactivityConfig = (partial: Partial<AudioReactivityConfig>): AudioReactivityConfig => {
+    if (typeof partial.subBassGain === 'number') reactivity.subBassGain = clamp(partial.subBassGain, 0, 2);
+    if (typeof partial.drumGain === 'number') reactivity.drumGain = clamp(partial.drumGain, 0, 2);
+    if (typeof partial.vocalGain === 'number') reactivity.vocalGain = clamp(partial.vocalGain, 0, 2);
+    if (typeof partial.midGain === 'number') reactivity.midGain = clamp(partial.midGain, 0, 2);
+    if (typeof partial.highGain === 'number') reactivity.highGain = clamp(partial.highGain, 0, 2);
+    if (typeof partial.masterSensitivity === 'number') {
+      reactivity.masterSensitivity = clamp(partial.masterSensitivity, 0.3, 2.2);
+    }
+    if (typeof partial.vocalSpotlightEnabled === 'boolean') {
+      reactivity.vocalSpotlightEnabled = partial.vocalSpotlightEnabled;
+    }
+    if (typeof partial.autoDropPyro === 'boolean') {
+      reactivity.autoDropPyro = partial.autoDropPyro;
+    }
+    return { ...reactivity };
+  };
+
+  const resetReactivityConfig = (): AudioReactivityConfig => {
+    Object.assign(reactivity, DEFAULT_AUDIO_REACTIVITY);
+    return { ...reactivity };
+  };
+
+  const getRecordingAudioStream = (): MediaStream | null => {
+    if (!isPlaying && !liveActive) return null;
+    return ensureRecordingDestination()?.stream ?? null;
   };
 
   const state: AudioFrameState = {
     kick: 0.25,
+    subBass: 0.24,
+    drums: 0.25,
+    vocals: 0.18,
     mid: 0.3,
     high: 0.22,
     energy: 0.26,
@@ -148,237 +373,65 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
     pitchHue: 0.52,
     toneEnergy: 0.24,
     dropTrigger: false,
+    bpm: activeBpm,
     bpmPhase: 0,
     waveform,
     isPlaying: false,
-    sourceName
+    mode,
+    liveActive: false,
+    sourceName,
+    currentTimeSec: 0,
+    durationSec: 0
   };
 
   const update = (timeSec: number, dtSec: number): AudioFrameState => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dtSec));
-    let dropTrigger = false;
+    const safeDt = clamp(dtSec, 0.0001, 0.08);
+    const hasLiveSignal =
+      (isPlaying || liveActive) &&
+      Boolean(analyser && freqData && prevFreqData && timeDomainData && audioCtx && audioCtx.state === 'running');
 
-    if (isPlaying && analyser && freqData && timeDomainData && audioCtx && audioCtx.state === 'running') {
-      analyser.getByteFrequencyData(freqData);
-      analyser.getByteTimeDomainData(timeDomainData);
+    const bands =
+      hasLiveSignal && analyser && freqData && prevFreqData && timeDomainData && audioCtx
+        ? analyzerCore.analyzeLive(
+            analyser,
+            audioCtx.sampleRate,
+            freqData,
+            prevFreqData,
+            timeDomainData,
+            waveform,
+            reactivity,
+            activeBpm,
+            timeSec,
+            safeDt
+          )
+        : analyzerCore.synthesizeFallback(waveform, reactivity, activeBpm, timeSec, safeDt);
 
-      // Downsample live 1024-sample Web Audio time-domain wavelength into 64 normalized floats (-1..+1)
-      const tdLen = timeDomainData.length;
-      const stride = Math.max(1, Math.floor(tdLen / waveform.length));
-      for (let i = 0; i < waveform.length; i++) {
-        const start = i * stride;
-        let acc = 0;
-        let peak = 0;
-        for (let k = 0; k < stride; k++) {
-          const sample = (timeDomainData[start + k] - 128) / 128;
-          acc += sample;
-          if (Math.abs(sample) > Math.abs(peak)) peak = sample;
-        }
-        const avg = acc / stride;
-        const blended = avg * 0.65 + peak * 0.35;
-        const clamped = Math.max(-1, Math.min(1, blended * 1.45));
-        waveform[i] += (clamped - waveform[i]) * 0.65;
-      }
-
-      const binHz = audioCtx.sampleRate / analyser.fftSize;
-
-      // Sub-bass & Kick: 20Hz..135Hz
-      const rawKick = averageBins(freqData, Math.max(1, Math.floor(25 / binHz)), Math.ceil(135 / binHz));
-      // Mids (synths, vocals, snares): 240Hz..2200Hz
-      const rawMid = averageBins(freqData, Math.floor(240 / binHz), Math.ceil(2200 / binHz));
-      // Highs (hats, air, risers): 4000Hz..14000Hz
-      const rawHigh = averageBins(freqData, Math.floor(4000 / binHz), Math.ceil(14000 / binHz));
-
-      // Melodic Pitch/Chroma scan: 180Hz..1800Hz strongest peak bin -> chromatic pitch class (0..1)
-      const melLo = Math.max(1, Math.min(freqData.length - 1, Math.floor(180 / binHz)));
-      const melHi = Math.max(melLo, Math.min(freqData.length - 1, Math.ceil(1800 / binHz)));
-      let peakVal = 0;
-      let peakBin = melLo;
-      let melSum = 0;
-      for (let i = melLo; i <= melHi; i++) {
-        const v = freqData[i];
-        melSum += v;
-        if (v > peakVal) {
-          peakVal = v;
-          peakBin = i;
-        }
-      }
-      const melAvg = melSum / (Math.max(1, melHi - melLo + 1) * 255);
-      const peakNorm = peakVal / 255;
-
-      // Sub-bin parabolic refinement around spectral peak
-      let refinedBin = peakBin;
-      if (peakBin > melLo && peakBin < melHi) {
-        const left = freqData[peakBin - 1];
-        const center = freqData[peakBin];
-        const right = freqData[peakBin + 1];
-        const denom = left - 2 * center + right;
-        if (Math.abs(denom) > 1e-4) {
-          refinedBin = peakBin + Math.max(-0.5, Math.min(0.5, (0.5 * (left - right)) / denom));
-        }
-      }
-      const peakHz = Math.max(180, refinedBin * binHz);
-      const semitonesFromA4 = 12 * Math.log2(peakHz / 440);
-      const pitchClass = (((semitonesFromA4 % 12) + 12) % 12) / 12;
-
-      if (peakNorm > 0.16) {
-        const hueFollow = 1 - Math.exp(-safeDt * (3.2 + peakNorm * 4.8));
-        smoothPitchHue = lerpHue(smoothPitchHue, pitchClass, hueFollow);
-      }
-
-      const melodicJump = Math.max(0, peakNorm - prevMelodicPeak);
-      const binShiftBoost =
-        prevPeakBin >= 0 && Math.abs(peakBin - prevPeakBin) >= 2 && peakNorm > 0.24 ? 0.26 : 0;
-      const tonalProminence = Math.max(0, peakNorm - melAvg * 1.15);
-      const targetToneEnergy = Math.min(
-        1,
-        melodicJump * 3.1 + tonalProminence * 1.35 + binShiftBoost + smoothMid * 0.2
-      );
-      const toneAttack = 1 - Math.exp(-safeDt * 22);
-      const toneRelease = 1 - Math.exp(-safeDt * 6.5);
-      smoothToneEnergy +=
-        (targetToneEnergy - smoothToneEnergy) *
-        (targetToneEnergy > smoothToneEnergy ? toneAttack : toneRelease);
-      const peakTrack = 1 - Math.exp(-safeDt * 8.5);
-      prevMelodicPeak += (peakNorm - prevMelodicPeak) * peakTrack;
-      prevPeakBin = peakBin;
-
-      // Gentle perceptual curve for punchy festival visuals
-      const targetKick = Math.min(1, Math.pow(Math.max(0, rawKick * 1.18), 1.35));
-      const targetMid = Math.min(1, Math.pow(Math.max(0, rawMid * 1.35), 1.12));
-      const targetHigh = Math.min(1, Math.pow(Math.max(0, rawHigh * 1.75), 1.05));
-      const targetEnergy = Math.min(1, targetKick * 0.48 + targetMid * 0.34 + targetHigh * 0.18);
-
-      const attack = 1 - Math.exp(-safeDt * 24);
-      const release = 1 - Math.exp(-safeDt * 7.5);
-      smoothKick += (targetKick - smoothKick) * (targetKick > smoothKick ? attack : release);
-      smoothMid += (targetMid - smoothMid) * (targetMid > smoothMid ? attack : release);
-      smoothHigh += (targetHigh - smoothHigh) * (targetHigh > smoothHigh ? attack : release);
-      smoothEnergy += (targetEnergy - smoothEnergy) * (1 - Math.exp(-safeDt * 6));
-
-      avgKick += (smoothKick - avgKick) * (1 - Math.exp(-safeDt * 1.4));
-      avgEnergy += (smoothEnergy - avgEnergy) * (1 - Math.exp(-safeDt * 0.7));
-
-      const kickDelta = targetKick - avgKick;
-      if (kickDelta > 0.14 && targetKick > 0.42) {
-        kickHitEnv = Math.max(kickHitEnv, Math.min(1, kickDelta * 3.1));
-      } else {
-        kickHitEnv *= Math.exp(-safeDt * 11.5);
-      }
-
-      // Trigger celebratory drop pyro on heavy energy + kick spikes (cooldown 3.8s)
-      if (
-        timeSec - lastDropTime > 3.8 &&
-        targetKick > 0.72 &&
-        smoothEnergy > avgEnergy + 0.14 &&
-        smoothEnergy > 0.56
-      ) {
-        dropTrigger = true;
-        lastDropTime = timeSec;
-      }
-
-      bpmPhase += safeDt * ((130 / 60) * Math.PI * 2);
-    } else {
-      // Smooth realistic 130 BPM Baile Funk tamborzão synth-clock fallback
-      const bps = 130 / 60;
-      const beatTotal = timeSec * bps;
-      const beatFrac = beatTotal - Math.floor(beatTotal);
-      const barBeat = beatTotal % 4.0;
-
-      const kickPulse = (pos: number, width: number, weight: number) => {
-        const d = ((barBeat - pos) % 4 + 4) % 4;
-        return Math.exp(-d * width) * weight;
-      };
-
-      const rawKick = Math.min(
-        1,
-        Math.max(
-          kickPulse(0.0, 7.2, 0.96),
-          kickPulse(0.75, 9.5, 0.76),
-          kickPulse(1.5, 8.2, 0.88),
-          kickPulse(2.0, 7.8, 0.72),
-          kickPulse(2.75, 9.2, 0.82),
-          kickPulse(3.5, 9.8, 0.68)
-        )
-      );
-
-      const rawMid =
-        0.34 +
-        0.26 * Math.sin(timeSec * bps * Math.PI * 0.5) * 0.5 +
-        0.28 * Math.exp(-(((barBeat - 1.0 + 4) % 2) * 5.2)) +
-        0.16 * (0.5 + 0.5 * Math.sin(timeSec * 1.4));
-
-      const sixteenth = (beatTotal * 4.0) % 1.0;
-      const rawHigh =
-        0.2 + 0.44 * Math.exp(-sixteenth * 9.0) + 0.14 * (0.5 + 0.5 * Math.cos(timeSec * 3.7));
-
-      const rawEnergy = Math.min(1, rawKick * 0.5 + rawMid * 0.32 + rawHigh * 0.18);
-
-      const blend = 1 - Math.exp(-safeDt * 18);
-      smoothKick += (rawKick - smoothKick) * blend;
-      smoothMid += (Math.min(1, rawMid) - smoothMid) * blend;
-      smoothHigh += (Math.min(1, rawHigh) - smoothHigh) * blend;
-      smoothEnergy += (rawEnergy - smoothEnergy) * blend;
-
-      kickHitEnv = Math.exp(-beatFrac * 9.0) * 0.92;
-      bpmPhase = beatTotal * Math.PI * 2;
-
-      // Uplifting 4-chord festival progression stepping every 2 bars (8 beats per chord)
-      const chordIdx = ((Math.floor(beatTotal / 8) % SYNTH_CHORD_HUES.length) + SYNTH_CHORD_HUES.length) % SYNTH_CHORD_HUES.length;
-      const targetChordHue = SYNTH_CHORD_HUES[chordIdx];
-      smoothPitchHue = lerpHue(smoothPitchHue, targetChordHue, 1 - Math.exp(-safeDt * 3.2));
-
-      const chordBeat = ((beatTotal % 8) + 8) % 8;
-      const synthChordPulse = Math.max(
-        Math.exp(-chordBeat * 4.2) * 1.0,
-        Math.exp(-(((barBeat + 4) % 4) * 5.8)) * 0.84,
-        Math.exp(-(((barBeat - 1.5 + 4) % 4) * 6.4)) * 0.72,
-        Math.exp(-(((barBeat - 3.0 + 4) % 4) * 6.8)) * 0.66
-      );
-      const rawToneEnergy = Math.min(1, 0.14 + synthChordPulse * 0.86);
-      smoothToneEnergy += (rawToneEnergy - smoothToneEnergy) * blend;
-
-      const dropBar = Math.floor(beatTotal / 16);
-      if (dropBar > lastSynthDropBar && beatTotal > 1.0) {
-        lastSynthDropBar = dropBar;
-        dropTrigger = true;
-      }
-
-      // Crisp 64-sample musical multi-harmonic fallback wavelength (kick + synth lead + hi-hat ripple)
-      const waveAmp = 0.28 + smoothKick * 0.42 + smoothToneEnergy * 0.26;
-      const phaseScroll = timeSec * 11.5;
-      const leadFreq = 3.0 + Math.floor(chordIdx) * 0.75;
-      for (let i = 0; i < waveform.length; i++) {
-        const t = i / (waveform.length - 1);
-        const envelope = Math.sin(t * Math.PI);
-        const kickSub = Math.sin(t * Math.PI * 4.0 - phaseScroll * 0.75) * (0.48 + smoothKick * 0.52);
-        const synthLead = Math.sin(t * Math.PI * 2.0 * leadFreq - phaseScroll * 1.55 + smoothPitchHue * 6.28318) * (0.30 + smoothMid * 0.35);
-        const hiHatRipple = Math.sin(t * Math.PI * 22.0 + phaseScroll * 3.1) * (0.10 + smoothHigh * 0.24);
-        const val = (kickSub + synthLead + hiHatRipple) * waveAmp * (0.45 + 0.55 * envelope);
-        waveform[i] = Math.max(-1, Math.min(1, val));
-      }
-    }
-
-    state.kick = smoothKick;
-    state.mid = smoothMid;
-    state.high = smoothHigh;
-    state.energy = smoothEnergy;
-    state.kickHit = kickHitEnv;
-    state.pitchHue = smoothPitchHue;
-    state.toneEnergy = smoothToneEnergy;
-    state.dropTrigger = dropTrigger;
-    state.bpmPhase = bpmPhase;
-    state.isPlaying = isPlaying;
+    state.subBass = bands.subBass;
+    state.drums = bands.drums;
+    state.vocals = bands.vocals;
+    state.kick = clamp01(bands.drums * 0.68 + bands.subBass * 0.42);
+    state.mid = bands.mid;
+    state.high = bands.high;
+    state.energy = bands.energy;
+    state.kickHit = bands.kickHit;
+    state.pitchHue = bands.pitchHue;
+    state.toneEnergy = bands.toneEnergy;
+    state.dropTrigger = bands.dropTrigger;
+    state.bpm = activeBpm;
+    state.bpmPhase = bands.bpmPhase + phaseOffsetRad;
+    state.isPlaying = isPlaying || liveActive;
+    state.mode = mode;
+    state.liveActive = liveActive;
     state.sourceName = sourceName;
+    state.currentTimeSec = liveActive ? 0 : audioEl.currentTime || 0;
+    state.durationSec = liveActive || !Number.isFinite(audioEl.duration) ? 0 : audioEl.duration;
     return state;
   };
 
   const dispose = () => {
     pause();
-    if (activeObjectUrl) {
-      URL.revokeObjectURL(activeObjectUrl);
-      activeObjectUrl = null;
-    }
+    stopLiveInput();
+    revokeActiveBlob();
     if (audioCtx) {
       audioCtx.close().catch(() => {});
       audioCtx = null;
@@ -387,15 +440,37 @@ export function createAudioEngine(defaultUrl: string = ASSETS.audio.demoMix): Au
 
   return {
     get isPlaying() {
-      return isPlaying;
+      return isPlaying || liveActive;
+    },
+    get mode() {
+      return mode;
+    },
+    get liveActive() {
+      return liveActive;
     },
     get sourceName() {
       return sourceName;
     },
+    get bpm() {
+      return activeBpm;
+    },
+    getReactivityConfig: () => ({ ...reactivity }),
+    setReactivityConfig,
+    resetReactivityConfig,
     togglePlay,
     play,
     pause,
     loadFile,
+    loadUrl,
+    switchMode,
+    startLiveInput,
+    stopLiveInput,
+    listInputDevices,
+    seek,
+    tapBpm,
+    setManualBpm,
+    nudgeBeatPhase,
+    getRecordingAudioStream,
     update,
     dispose
   };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getSharedGltfLoader } from '../utils/gltfLoader';
 import { ASSETS } from '../config/assets';
 import { createSeededRandom } from '../config/constants';
 import { mergeStaticMeshGroup, setReflectorVisibility } from '../core/GeometryOptimizer';
@@ -225,7 +225,7 @@ export function createEp08World(): Ep08WorldController {
   const marshProps: InstancedPropSpec[] = [];
   const croisProps: InstancedPropSpec[] = [];
 
-  const loader = new GLTFLoader();
+  const loader = getSharedGltfLoader();
   const loadGlb = (url: string): Promise<THREE.Group | null> =>
     new Promise((resolve) => {
       loader.load(

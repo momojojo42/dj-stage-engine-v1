@@ -1,0 +1,330 @@
+{
+  "entities": {
+    "DjProfile": {
+      "title": "DjProfile",
+      "description": "Lightweight non-PII profile storing a DJ's stage identity and default preset pointer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public DJ handle displayed in the studio header."
+        },
+        "defaultStageName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Default illuminated text rendered on the front DJ booth signage."
+        },
+        "activePresetId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional ID of the DJ's currently active stage preset."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "defaultStageName",
+        "activePresetId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StagePreset": {
+      "title": "StagePreset",
+      "description": "Reusable DJ stage configuration saved to Firestore and synced live to the Stage route.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Preset display name."
+        },
+        "stageName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Stage name illuminated on the DJ booth."
+        },
+        "episode": {
+          "type": "string",
+          "enum": ["ep07", "ep08"],
+          "description": "Active festival world episode."
+        },
+        "skyMode": {
+          "type": "string",
+          "enum": ["sunset", "night"],
+          "description": "Atmosphere lighting mode."
+        },
+        "ledMode": {
+          "type": "string",
+          "enum": ["video", "coaster-3d", "coaster-hybrid", "plate"],
+          "description": "Curved LED wall visual engine mode."
+        },
+        "djOutfit": {
+          "type": "string",
+          "enum": ["frost", "obsidian"],
+          "description": "Base Hero DJ outfit preset."
+        },
+        "crowdWave": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "stadium-wave",
+            "neon-heart",
+            "radial-ripple",
+            "star-spiral",
+            "phone-sway",
+            "drop-mosh"
+          ],
+          "description": "GPU crowd choreography pattern."
+        },
+        "activeCamera": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Preferred starting camera preset."
+        },
+        "autoCam": {
+          "type": "boolean",
+          "description": "Whether automated camera rail director is active."
+        },
+        "signagePrimaryColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Primary hex color for illuminated booth signage."
+        },
+        "signageSecondaryColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Secondary accent hex color for booth signage."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional DJ set notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "stageName",
+        "episode",
+        "skyMode",
+        "ledMode",
+        "djOutfit",
+        "crowdWave",
+        "activeCamera",
+        "autoCam",
+        "signagePrimaryColor",
+        "signageSecondaryColor",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssetManifest": {
+      "title": "AssetManifest",
+      "description": "Lightweight metadata pointer for lazy-loaded 3D models, scenes, skyboxes, or audio tracks stored in external URLs or the local IndexedDB vault.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Human-readable asset name."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "avatar-glb",
+            "stage-glb",
+            "scene-video",
+            "scene-image",
+            "skybox",
+            "audio-track"
+          ],
+          "description": "Asset slot category."
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["local-vault", "external-url"],
+          "description": "Where the heavy binary lives so startup stays lightweight."
+        },
+        "vaultKey": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "IndexedDB key when sourceKind is local-vault."
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(|https://.*)$",
+          "description": "HTTPS cloud URL when sourceKind is external-url."
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Declared MIME type of the asset."
+        },
+        "fileSizeBytes": {
+          "type": "number",
+          "description": "Size of the binary asset in bytes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "label",
+        "kind",
+        "sourceKind",
+        "vaultKey",
+        "externalUrl",
+        "mimeType",
+        "fileSizeBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProgressLogEntry": {
+      "title": "ProgressLogEntry",
+      "description": "User-logged DJ setup or engineering milestone displayed alongside built-in engine gates in the visible Progress Log.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "gateCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Short milestone identifier such as M1 or SET-01."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Milestone title."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["engine", "stage", "audio", "recording", "mix-practice"],
+          "description": "Milestone category."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planned", "in-progress", "completed", "archived"],
+          "description": "Current milestone state (archived is terminal)."
+        },
+        "metricLabel": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Compact performance, BPM, or QC metric text."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Detailed milestone notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "gateCode",
+        "title",
+        "category",
+        "status",
+        "metricLabel",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/djProfiles/{uid}": {
+      "schema": "DjProfile",
+      "description": "Per-user non-PII DJ profile and default stage identity."
+    },
+    "/stagePresets/{presetId}": {
+      "schema": "StagePreset",
+      "description": "Owner-scoped saved DJ stage presets synced between Admin and Stage."
+    },
+    "/assetCatalog/{assetId}": {
+      "schema": "AssetManifest",
+      "description": "Owner-scoped metadata catalog pointing to lazy-loaded external URLs or local IndexedDB vault entries."
+    },
+    "/progressLogs/{entryId}": {
+      "schema": "ProgressLogEntry",
+      "description": "Owner-scoped milestone and DJ session progress log entries."
+    }
+  }
+}

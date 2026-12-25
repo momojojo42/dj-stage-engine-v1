@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getSharedGltfLoader } from '../utils/gltfLoader';
 import { ASSETS } from '../config/assets';
 import { mergeStaticMeshGroup, setReflectorVisibility } from '../core/GeometryOptimizer';
 import { createSpeakerGrilleTexture } from '../stage/textures';
@@ -1213,7 +1213,7 @@ export function createStageCrew(): StageCrewController {
   };
 
   const ready = new Promise<void>((resolve) => {
-    new GLTFLoader().load(
+    getSharedGltfLoader().load(
       ASSETS.models.stageCrewKit,
       (gltf) => {
         const s = gltf.scene;

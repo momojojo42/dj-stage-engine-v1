@@ -356,7 +356,7 @@ export function createWetDeck(): WetDeckController {
 
     const s = THREE.MathUtils.clamp(sunset, 0, 1);
     wetCoatUniforms.uTime.value = time;
-    wetCoatUniforms.uKick.value = audio ? audio.kick : 0.28;
+    wetCoatUniforms.uKick.value = audio ? Math.max(audio.subBass * 1.05, audio.kick * 0.88) : 0.28;
     wetCoatUniforms.uSunset.value = s;
     pitGroundMat.color.copy(nightPitCol).lerp(sunsetPitCol, s);
   };

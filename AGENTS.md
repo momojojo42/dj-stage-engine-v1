@@ -85,3 +85,9 @@
 - Always run `npm run typecheck && npm run build` before declaring any code edit done.
 - For visual changes, capture live headless-browser renders across affected cameras (`1–8`, `?clean=1` for HUD-free inspection) and score strictly against a `>= 9.0 / 10` rubric before shipping.
 - To run locally: `npm install && npm run dev` (dev server runs on `http://localhost:5173/` or `--port 5188`).
+
+---
+
+## 7. Reusable Workspace Skills
+
+- **`code-refactor-perf` (`skills/code-refactor-perf/SKILL.md`)**: Whenever the user says **"code refactor"** (or asks to clean up, modularize, or speed up the codebase), read `skills/code-refactor-perf/SKILL.md` first and execute its full 4-phase workflow (Baseline Audit → Modular Folder Refactor → Lazy-Loading & GPU/Hot-Loop Speed Upgrades → 3-Agent QA Review iterating until all 3 scores reach `>= 9.0 / 10` with 0 build/lint errors).
